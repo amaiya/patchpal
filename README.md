@@ -1,23 +1,22 @@
-# PatchPal — An Agentic Coding and Automation Assistant
+# PatchPal — A Python-Native AI Coding and Automation Agent
 
 <!--![PatchPal Screenshot](assets/patchpal_screenshot.png)-->
 <img src="https://raw.githubusercontent.com/amaiya/patchpal/refs/heads/main/assets/patchpal_screenshot.png" alt="PatchPal Screenshot" width="650"/>
 
-> Supporting both local and cloud LLMs, with autopilot mode and extensible tools.
+> Terminal UI or headless Python SDK, with autopilot mode and extensible tools.
 
-**PatchPal** is an AI coding agent that helps you build software, debug issues, and automate tasks. It supports agent skills, tool use, and executable Python generation, enabling interactive workflows for tasks such as data analysis, visualization, web scraping, API interactions, and research with synthesized findings.
-
-Most agent frameworks are [built in TypeScript](https://news.ycombinator.com/item?id=44212560). PatchPal is Python-native, designed for developers who want both interactive terminal use (`patchpal`) and programmatic API access (`agent.run("task")`) in the same tool—without switching ecosystems.
+**PatchPal** is a Python-native AI coding agent harness that helps you build software, debug issues, and automate tasks. You can use it interactively through the [terminal UI](https://amaiya.github.io/patchpal/usage/interactive/) (`patchpal`) or headless through the [Python SDK](https://amaiya.github.io/patchpal/usage/python-api/) (`agent.run("task")`). It supports agent skills, tool use, and generating and running Python code, enabling interactive workflows for tasks such as data analysis, visualization, web scraping, API interactions, and research with synthesized findings. It was originally designed for working with private data (e.g., via local models or AWS GovCloud Bedrock) and on resource-constrained machines.
 
 **Key Features**
 - [Terminal Interface](https://amaiya.github.io/patchpal/usage/interactive/) for interactive development
 - [Sandbox Mode](https://amaiya.github.io/patchpal/usage/sandbox/) for secure container isolation
 - [Python SDK](https://amaiya.github.io/patchpal/usage/python-api/) for flexibility and extensibility
-- [Built-In](https://amaiya.github.io/patchpal/features/tools/) and [Custom Tools](https://amaiya.github.io/patchpal/features/custom-tools/)
+- [Built-in](https://amaiya.github.io/patchpal/features/tools/) and [Custom Tools](https://amaiya.github.io/patchpal/features/custom-tools/)
 - [Browser Automation](https://amaiya.github.io/patchpal/features/tools/#browser-automation-14-tools-optional) for interactive web tasks, form filling, and JavaScript-heavy sites
 - [Skills System](https://amaiya.github.io/patchpal/features/skills/) and [MCP Integration](https://amaiya.github.io/patchpal/features/mcp/)
 - [Autopilot Mode](https://amaiya.github.io/patchpal/usage/autopilot/) using [Ralph Wiggum loops](https://github.com/amaiya/patchpal/tree/main/examples/ralph/)
-- [Project Memory](https://amaiya.github.io/patchpal/features/memory/) automatically loads project context from `MEMORY.md` (repository root or `~/.patchpal/repos/<repo-name>/MEMORY.md`) at startup.
+- [Project Memory](https://amaiya.github.io/patchpal/features/memory/) automatically loads project context from `MEMORY.md` (repository root or `~/.patchpal/repos/<repo-name>/MEMORY.md`) at startup
+- [Local Models](https://amaiya.github.io/patchpal/models/local-models/) with [small-context-window support](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) (TinyAgent) and [ReAct mode](https://amaiya.github.io/patchpal/models/local-models/#react-mode-for-models-without-function-calling)
 
 PatchPal prioritizes customizability: custom tools, custom skills, a flexible Python API, and support for any tool-calling LLM.
 
@@ -115,7 +114,7 @@ patchpal
 - **Always:** set `PATCHPAL_CONTEXT_LIMIT` to your served window (e.g., `32768` to match `OLLAMA_CONTEXT_LENGTH=32768`, or `16384` on resource-constrained machines). PatchPal can't detect it from the server. At 64K or less, PatchPal uses [TinyAgent](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent), which includes minimal tools plus small-window compaction and reading.
 - **Model with function calling, window over 64K:** `PATCHPAL_MINIMAL_TOOLS=true` limits tools to `read_file`, `read_lines`, `write_file`, `edit_file`, `run_shell`, reducing tool confusion.
 - **Model without function calling:** `PATCHPAL_REACT_MODE=true` enables text-based tool invocation (see [ReAct mode docs](https://amaiya.github.io/patchpal/models/local-models/#react-mode-for-models-without-function-calling)).
-- **Ollama:** `PATCHPAL_STREAM_OUTPUT=false` [may help with tool call reliability](https://github.com/openclaw/openclaw/issues/5769).
+- **Ollama:** `PATCHPAL_STREAM_OUTPUT=false` was a workaround for [unreliable streamed tool calls](https://github.com/openclaw/openclaw/issues/5769). PatchPal now handles Ollama's streamed tool calls correctly, so this may no longer be needed; try it if tool calls still fail.
 - **Offline:** `PATCHPAL_ENABLE_WEB=false` disables web tools.
 
 
@@ -129,7 +128,7 @@ While originally designed for software development, PatchPal is also a general-p
 
 > There are so many coding agent harnesses. Why build yet another one?
 
-1. Most agent harnesses are in TypeScript. We wanted [something in Python](https://amaiya.github.io/patchpal/usage/python-api/) that we could easily extend for our custom workflows.
+1. Most agent harnesses are [built in TypeScript](https://news.ycombinator.com/item?id=44212560). We wanted [something in Python](https://amaiya.github.io/patchpal/usage/python-api/) that we could easily extend for our custom workflows.
 2. PatchPal includes a [unique guardrails system](https://amaiya.github.io/patchpal/safety/) that is better suited to privacy-conscious use cases involving sensitive data.
 3. We needed an agent harness that seamlessly works with [both local and cloud models](https://amaiya.github.io/patchpal/models/overview/#supported-models), including AWS GovCloud Bedrock models.
 

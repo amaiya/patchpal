@@ -1,3 +1,7 @@
+---
+description: "Run PatchPal in an isolated Docker or Podman container with an ephemeral filesystem, network restrictions, and resource limits for safer AI agent use."
+---
+
 # Sandbox Mode
 
 **Sandbox mode** runs PatchPal inside an isolated Docker or Podman container, providing security boundaries for AI agent operations. This is the **recommended** way to run PatchPal, especially for autopilot mode or when working with untrusted code.

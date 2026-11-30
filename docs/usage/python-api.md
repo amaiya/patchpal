@@ -1,3 +1,7 @@
+---
+description: "Use PatchPal headless from Python: create an agent, run tasks, add custom tools, and build human-in-the-loop or fully automated AI coding workflows."
+---
+
 # Python SDK
 
 PatchPal can be used programmatically from Python scripts or a REPL, giving you full agent capabilities with an easy-to-use Python SDK (Software Development Kit). **PatchPal supports both human-in-the-loop workflows (default) and fully autonomous operation** through [Autopilot mode](autopilot.md). By default, users maintain control through interactive permission prompts, making it ideal for code assistance, debugging, and automation tasks that benefit from human oversight. For fully autonomous iterative development, see the [Autopilot documentation](autopilot.md).

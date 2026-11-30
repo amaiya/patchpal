@@ -1,3 +1,7 @@
+---
+description: "Install PatchPal with pip or run it in Docker/Podman, set up an API key or local model (vLLM, Ollama), and start coding with an AI agent in your terminal."
+---
+
 # Getting Started
 
 ## Installation
@@ -135,5 +139,5 @@ patchpal
 - **Always:** set `PATCHPAL_CONTEXT_LIMIT` to your served window (e.g., `32768` to match `OLLAMA_CONTEXT_LENGTH=32768`, or `16384` on resource-constrained machines). PatchPal can't detect it from the server. At 64K or less, PatchPal uses [TinyAgent](../context-management.md#small-context-windows-tinyagent), which includes minimal tools plus small-window compaction and reading.
 - **Model with function calling, window over 64K:** `PATCHPAL_MINIMAL_TOOLS=true` limits tools to `read_file`, `read_lines`, `write_file`, `edit_file`, `run_shell`, reducing tool confusion.
 - **Model without function calling:** `PATCHPAL_REACT_MODE=true` enables text-based tool invocation (see [ReAct mode docs](../models/local-models.md#react-mode-for-models-without-function-calling)).
-- **Ollama:** `PATCHPAL_STREAM_OUTPUT=false` [may help with tool call reliability](https://github.com/openclaw/openclaw/issues/5769).
+- **Ollama:** `PATCHPAL_STREAM_OUTPUT=false` was a workaround for [unreliable streamed tool calls](https://github.com/openclaw/openclaw/issues/5769). PatchPal now handles Ollama's streamed tool calls correctly, so this may no longer be needed; try it if tool calls still fail.
 - **Offline:** `PATCHPAL_ENABLE_WEB=false` disables web tools.

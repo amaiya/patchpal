@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "patchpal"
 dynamic = ["version"]
-description = "An agentic coding and automation assistant, supporting both local and cloud LLMs"
+description = "A Python-native AI coding and automation agent harness for local and cloud LLMs, built for private data and resource-constrained machines."
 readme = "README.md"
 authors = [
     { name = "PatchPal Contributors" }
@@ -63,6 +63,7 @@ docs = [
 
 [project.urls]
 Homepage = "https://github.com/amaiya/patchpal"
+Documentation = "https://amaiya.github.io/patchpal/"
 Repository = "https://github.com/amaiya/patchpal"
 Issues = "https://github.com/amaiya/patchpal/issues"
 

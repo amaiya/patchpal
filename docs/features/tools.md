@@ -1,3 +1,7 @@
+---
+description: "Reference for PatchPal's 34 built-in tools: file reading and editing, shell commands, code analysis, web search and fetch, browser automation, and task planning."
+---
+
 # Built-In Tools
 
 PatchPal provides 34 built-in tools for file operations, code analysis, web access, browser automation, task planning, and user interaction.

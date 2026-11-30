@@ -28,14 +28,17 @@ PatchPal automatically manages the context window to prevent "input too long" er
 ### Example
 
 ```
+======================================================================
 Context Window Status
 ======================================================================
   Model: anthropic/claude-sonnet-4-5
+  Context limit: 200,000 tokens (model default)
   Messages in history: 47
-  System prompt: 15,234 tokens
-  Conversation: 142,567 tokens
-  Output reserve: 4,096 tokens
-  Total: 161,897 / 200,000 tokens
+  System prompt: 735 tokens
+  Tools: 5,877 tokens (estimated)
+  Conversation: 121,388 tokens
+  Output reserve: 32,000 tokens
+  Total: 160,000 tokens
   Usage: 80%
   [████████████████████████████████████████░░░░░░░░░]
 
@@ -109,35 +112,47 @@ See the [Configuration](https://github.com/amaiya/patchpal?tab=readme-ov-file#co
 
 ## Testing Context Management
 
-You can test the context management system with small values to trigger compaction quickly:
+You can test the context management system with a small context limit to trigger compaction quickly. Since 64K or less selects [TinyAgent](#small-context-windows-tinyagent), a small test limit exercises handoff compaction:
 
 ```bash
-# Set up small context window for testing
-export PATCHPAL_CONTEXT_LIMIT=10000      # Force 10k token limit (instead of 200k for Claude)
+# Set up a small context window for testing
+export PATCHPAL_CONTEXT_LIMIT=32768      # Force a 32K limit (selects TinyAgent)
 export PATCHPAL_COMPACT_THRESHOLD=0.80   # Trigger at 80% (default, but shown for clarity)
-                                         # Note: System prompt + output reserve = ~6.4k tokens baseline
-                                         # So 80% of 10k = 8k, leaving ~1.6k for conversation
-export PATCHPAL_PRUNE_PROTECT=500        # Keep only last 500 tokens of tool outputs
-export PATCHPAL_PRUNE_MINIMUM=100        # Prune if we can save 100+ tokens
 
-# Start PatchPal and watch it compact quickly
-patchpal
-
-# Generate context with tool calls (tool outputs consume tokens)
-You: list all python files
-You: read patchpal/agent.py
-You: read patchpal/cli.py
-
-# Check status - should show compaction happening
-You: /status
-
-# Continue - should see pruning messages
-You: search for "context" in all files
-# You should see:
-# ⚠️  Context window at 80% capacity. Compacting...
-#    Pruned old tool outputs (saved ~400 tokens)
-# ✓ Compaction complete. Saved 850 tokens (80% → 62%)
+patchpal --model ollama_chat/gemma4:e4b
+# 🔧 Tiny agent (context window 32,768 ≤ 65,536): handoff compaction, selective reading
+#    Tools: read_file, read_lines, edit_file, write_file, web_search, web_fetch, run_shell
 ```
+
+A fresh session already uses about 23% of the window before any conversation:
+
+```
+You: /status
+  ⚠️  Context limit overridden: 32,768 tokens (PATCHPAL_CONTEXT_LIMIT=32768)
+  Messages in history: 0
+  System prompt: 1,115 tokens
+  Tools: 1,374 tokens (estimated)
+  Conversation: 0 tokens
+  Output reserve: 5,242 tokens
+  Total: 7,731 tokens
+  Usage: 23%
+```
+
+That leaves about 18,000 tokens of conversation before compaction triggers at 80%. Generate context with tool calls (tool outputs consume tokens):
+
+```
+You: read patchpal/context.py in full
+You: read patchpal/agent/tiny.py in full
+
+# When the context fills up, you should see something like:
+# ⚠️  Context window at 83% capacity. Compacting (handoff)...
+#    Current: 27,300 / 32,768 tokens (system: 1,115, tools: 1,374, messages: 19,569, output reserve: 5,242)
+#    Generating handoff note...
+# ✓ Compaction complete. Saved 17,060 tokens (83% → 31%)
+#    Full history saved to ~/.patchpal/repos/<repo>/history/handoff_<timestamp>.md
+```
+
+To test the standard agent's pruning and summary compaction instead, add `PATCHPAL_TINY_MODE=false`. The full tool set is about 5,900 tokens, so at 32K a fresh session starts at roughly 36%, leaving less room for conversation. `PATCHPAL_PRUNE_PROTECT` and `PATCHPAL_PRUNE_MINIMUM` (e.g., `500` and `100`) make pruning trigger sooner in this mode.
 
 ## Small Context Windows (TinyAgent)
 

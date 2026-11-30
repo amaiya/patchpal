@@ -1,3 +1,7 @@
+---
+description: "Run PatchPal with local LLMs via vLLM, Ollama, llama.cpp, or any OpenAI-compatible API. Covers tool calling, small context windows (TinyAgent), and ReAct mode."
+---
+
 # Using Local Models (vLLM & Ollama)
 
 Run models locally on your machine without needing API keys or internet access.
@@ -141,6 +145,31 @@ patchpal --model openai/gpt-oss-20b
 **Tool Call Parser Reference:**
 Different models require different parsers. Common parsers include: `qwen3_xml`, `openai`, `deepseek_v3`, `llama3_json`, `mistral`, `hermes`, `pythonic`, `xlam`. See [vLLM Tool Calling docs](https://docs.vllm.ai/en/latest/features/tool_calling/) for the complete list.
 
+## OpenAI-Compatible Endpoints
+
+Any server that exposes an OpenAI-compatible REST API (e.g., vLLM, llama.cpp, LM Studio, PolyStrata, or an internal proxy) can be used with the `openai/` prefix. Point `OPENAI_API_BASE` at the server and use the model name it serves:
+
+```bash
+export OPENAI_API_BASE=https://your-server.example.com/v1   # include the /v1 suffix
+export OPENAI_API_KEY=your_api_key_here                     # any non-empty value if the server doesn't check keys
+patchpal --model openai/<served-model-name>
+```
+
+For example, with a local vLLM server:
+
+```bash
+export OPENAI_API_BASE=http://localhost:8000/v1
+export OPENAI_API_KEY=token-abc123
+patchpal --model openai/openai/gpt-oss-120b   # "openai/" prefix + the model name vLLM serves
+```
+
+**Notes:**
+
+- **`openai/` vs `hosted_vllm/`:** Both work with vLLM. `hosted_vllm/` uses `HOSTED_VLLM_API_BASE` (no `/v1` suffix, as in the examples above); `openai/` uses `OPENAI_API_BASE` (with `/v1`) and works with any OpenAI-compatible server.
+- **Unsupported parameters are dropped:** When `OPENAI_API_BASE` is set, PatchPal tells LiteLLM to drop request parameters the server doesn't support.
+- **Tool calling must be enabled on the server:** e.g., vLLM needs `--tool-call-parser` and `--enable-auto-tool-choice`. If the server doesn't support function calling, use [ReAct mode](#react-mode-for-models-without-function-calling).
+- **Set the context limit:** PatchPal detects context limits from the model name, so set `PATCHPAL_CONTEXT_LIMIT` to the window the server provides (this also enables [TinyAgent](#small-context-windows-tinyagent) at 64K or less).
+
 ## Ollama
 
 Ollama v0.14+ supports tool calling for agentic workflows. However, proper configuration is **critical** for reliable operation.
@@ -165,7 +194,8 @@ export PATCHPAL_CONTEXT_LIMIT=32768
 # Disable web tools for offline/faster operation
 export PATCHPAL_ENABLE_WEB=false
 
-# Disable streaming (fixes Ollama tool call bug - see openclaw/openclaw#5769)
+# Optional: disable streaming if Ollama tool calls are unreliable
+# (may no longer be needed - see note below)
 export PATCHPAL_STREAM_OUTPUT=false
 
 # Use with Ollama
@@ -174,7 +204,16 @@ patchpal --model ollama_chat/glm-4.7-flash:q4_K_M
 
 **Benefits:**
 - **Fewer tools** - Reduces tool confusion with smaller models
-- **Fixes tool calls** - Ollama's streaming drops tool calls; disabling fixes this
+- **Tool call workaround** - Disabling streaming was a workaround for Ollama tool calls being dropped or merged when streamed ([openclaw/openclaw#5769](https://github.com/openclaw/openclaw/issues/5769)). PatchPal now handles Ollama's streamed parallel tool calls correctly, so this may no longer be needed; try it if tool calls still fail
+
+!!! tip "Invalid tool arguments"
+    Smaller models sometimes send malformed tool arguments (e.g., two JSON
+    objects in one call: `{"path": "a.md"}{"path": "b.md"}`). PatchPal doesn't
+    run the call. It shows `✗ <tool>: Invalid arguments` with the first 200
+    characters of the raw arguments, and tells the model how to fix the call
+    (e.g., `read_file` reads one file per call, so make a separate call for
+    each). It also repairs the stored call to valid JSON (the first JSON object,
+    or `{}`).
 
 **Setup Instructions:**
 
