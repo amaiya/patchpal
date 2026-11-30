@@ -7,6 +7,7 @@ instead of injected, so the model never saw them.
 """
 
 import base64
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -57,7 +58,8 @@ def test_openai_image_from_tool_is_injected_before_next_call(tmp_path, monkeypat
     tool_call = Mock()
     tool_call.id = "call_img"
     tool_call.function.name = "read_file"
-    tool_call.function.arguments = f'{{"path": "{image_path}"}}'
+    # json.dumps escapes Windows backslashes (C:\Users\...), unlike an f-string
+    tool_call.function.arguments = json.dumps({"path": str(image_path)})
 
     responses = [
         _response("Reading the image.", [tool_call]),
