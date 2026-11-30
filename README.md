@@ -3,9 +3,11 @@
 <!--![PatchPal Screenshot](assets/patchpal_screenshot.png)-->
 <img src="https://raw.githubusercontent.com/amaiya/patchpal/refs/heads/main/assets/patchpal_screenshot.png" alt="PatchPal Screenshot" width="650"/>
 
-> Runs on local and small-context models, sandboxed on Linux, macOS, and Windows. Use it from the terminal or as a Python SDK.
+> Batteries-included by default, lightweight when you need it. Runs on local and small-context models, sandboxed on Linux, macOS, and Windows. Use it from the terminal or as a Python SDK.
 
 **PatchPal** is a Python-native AI coding agent harness that helps you build software, debug issues, and automate tasks. You can use it interactively through the [terminal UI](https://amaiya.github.io/patchpal/usage/interactive/) (`patchpal`) or headless through the [Python SDK](https://amaiya.github.io/patchpal/usage/python-api/) (`agent.run("task")`). It supports agent skills, tool use, and generating and running Python code, enabling interactive workflows for tasks such as data analysis, visualization, web scraping, API interactions, and research with synthesized findings. It was originally designed for working with private data (e.g., via local models or AWS GovCloud Bedrock) and on resource-constrained machines.
+
+**Batteries-included, or lightweight when you need it.** Out of the box, PatchPal includes web search, browser automation, skills, MCP, project memory, and autopilot, all in a single `pip install` with no Node.js toolchain. For local or small-context models, [TinyAgent](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) automatically slims down to a handful of core tools (`read_file`, `read_lines`, `write_file`, `edit_file`, `run_shell`, plus optional web tools) with a compact system prompt, handoff compaction, and selective file reading.
 
 **Key Features**
 - [Local Models](https://amaiya.github.io/patchpal/models/local-models/) with [small-context-window support](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) (TinyAgent) and [ReAct mode](https://amaiya.github.io/patchpal/models/local-models/#react-mode-for-models-without-function-calling)
