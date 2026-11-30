@@ -7,7 +7,7 @@
 
 **PatchPal** is a Python-native AI coding agent harness that helps you build software, debug issues, and automate tasks. You can use it interactively through the [terminal UI](https://amaiya.github.io/patchpal/usage/interactive/) (`patchpal`) or headless through the [Python SDK](https://amaiya.github.io/patchpal/usage/python-api/) (`agent.run("task")`). It supports agent skills, tool use, and generating and running Python code, enabling interactive workflows for tasks such as data analysis, visualization, web scraping, API interactions, and research with synthesized findings. It was originally designed for working with private data (e.g., via local models or AWS GovCloud Bedrock) and on resource-constrained machines.
 
-**Batteries-included, or lightweight when you need it.** Out of the box, PatchPal includes web search, browser automation, skills, MCP, project memory, and autopilot, all in a single `pip install` with no Node.js toolchain. For local or small-context models, [TinyAgent](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) automatically slims down to a handful of core tools (`read_file`, `read_lines`, `write_file`, `edit_file`, `run_shell`, plus optional web tools) with a compact system prompt, handoff compaction, and selective file reading.
+**Batteries-included, or lightweight when you need it.** Out of the box, PatchPal includes [built-in tools](https://amaiya.github.io/patchpal/features/tools/) for file editing, shell commands, code analysis, web search, browser automation, and task planning. It also supports skills, MCP, project memory, and autopilot, and installs as a single Python package. For local or small-context models, [TinyAgent](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) automatically slims down to five core tools plus optional web tools, with a compact system prompt, handoff compaction, and selective file reading. On larger windows, `PATCHPAL_MINIMAL_TOOLS=true` gives a similar reduced toolset.
 
 **Key Features**
 - [Local Models](https://amaiya.github.io/patchpal/models/local-models/) with [small-context-window support](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) (TinyAgent) and [ReAct mode](https://amaiya.github.io/patchpal/models/local-models/#react-mode-for-models-without-function-calling)
@@ -62,7 +62,7 @@ docker run -it --rm \
 
 ## Setup
 0. **Install**: `pip install patchpal`
-   - **Optional**: For browser automation (13 additional tools): `pip install patchpal[browser] && python -m playwright install chromium`
+   - **Optional**: For browser automation (14 additional tools): `pip install patchpal[browser] && python -m playwright install chromium`
 1. **Get an API key or a Local LLM Engine**:
    - **[Cloud]** For Anthropic models (default): Sign up at https://console.anthropic.com/
    - **[Cloud]** For OpenAI models: Get a key from https://platform.openai.com/
