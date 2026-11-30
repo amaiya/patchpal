@@ -1304,10 +1304,12 @@ Repository root takes priority if both exist."""
         empty_response_retries = 0
         empty_response_max_retries = int(os.environ.get("PATCHPAL_EMPTY_RETRY_MAX", "2"))
         for iteration in range(max_iterations):
-            # Clear any stale pending images from previous iteration (safety check)
-            # Images should already be injected, but this prevents accumulation on error
+            # For OpenAI: inject images collected from the previous iteration's tool
+            # results as a user message. OpenAI doesn't support images in tool results,
+            # so they are held as pending and must be added here - after the tool
+            # results and before the next LLM call - so the model actually sees them.
             if self.image_handler.has_pending_images():
-                self.image_handler.clear_pending_images()
+                self.image_handler.inject_pending_images(self.messages)
 
             # Show thinking message
             print("\033[2m🤔 Thinking...\033[0m", flush=True)
@@ -1478,11 +1480,6 @@ Repository root takes priority if both exist."""
 
             # Add assistant message to history
             self.messages.append(assistant_msg)
-
-            # For OpenAI: Inject any pending images as a user message
-            # OpenAI doesn't support images in tool results, so we collected them and inject here
-            if self.image_handler.is_openai_model():
-                self.image_handler.inject_pending_images(self.messages)
 
             # Check if there are tool calls
             if hasattr(assistant_message, "tool_calls") and assistant_message.tool_calls:

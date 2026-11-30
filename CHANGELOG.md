@@ -6,6 +6,18 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
+## 1.0.1 (2026-11-30)
+
+### new:
+- N/A
+
+### changed:
+- N/A
+
+### fixed:
+- Fixed images read by tools (e.g., `read_file` on a PNG) never reaching OpenAI-compatible models (`openai/` prefix, e.g., PolyStrata, llama.cpp, LM Studio): pending images were cleared before the next LLM call instead of being injected as a user message.
+
+
 
 ## 1.0.0 (2026-11-22)
 
