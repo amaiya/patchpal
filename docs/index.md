@@ -13,15 +13,15 @@ description: "PatchPal is a Python-native AI coding and automation agent for loc
 
 **Key Features**
 
-- [Terminal Interface](usage/interactive.md) for interactive development
-- [Sandbox Mode](usage/sandbox.md) for secure container isolation
+- [Local Models](models/local-models.md) with [small-context-window support](context-management.md#small-context-windows-tinyagent) (TinyAgent) and [ReAct mode](models/local-models.md#react-mode-for-models-without-function-calling)
+- [Sandbox Mode](usage/sandbox.md) for secure container isolation with network restrictions on Linux, macOS, and Windows
 - [Python SDK](usage/python-api.md) for flexibility and extensibility
 - [Built-in](features/tools.md) and [Custom Tools](features/custom-tools.md)
+- [Terminal Interface](usage/interactive.md) for interactive development
 - [Browser Automation](features/tools.md#browser-automation-14-tools-optional) for interactive web tasks, form filling, and JavaScript-heavy sites
 - [Skills System](features/skills.md) and [MCP Integration](features/mcp.md)
 - [Autopilot Mode](usage/autopilot.md) using [Ralph Wiggum loops](https://github.com/amaiya/patchpal/tree/main/examples/ralph/)
 - [Project Memory](features/memory.md) automatically loads project context from `MEMORY.md` (repository root or `~/.patchpal/repos/<repo-name>/MEMORY.md`) at startup
-- [Local Models](models/local-models.md) with [small-context-window support](context-management.md#small-context-windows-tinyagent) (TinyAgent) and [ReAct mode](models/local-models.md#react-mode-for-models-without-function-calling)
 
 PatchPal prioritizes customizability: custom tools, custom skills, a flexible Python API, and support for any tool-calling LLM.
 

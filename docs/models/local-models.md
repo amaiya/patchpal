@@ -403,7 +403,7 @@ patchpal --model hosted_vllm/openai/gpt-oss-120b
 Local models are often served with small context windows (e.g., `OLLAMA_CONTEXT_LENGTH=32768`). When `PATCHPAL_CONTEXT_LIMIT` is 64K or less, PatchPal automatically uses **TinyAgent**, which:
 
 - Uses minimal tools by default
-- Caps tool output to the window size and prompts the model to read selectively
+- Caps each tool output to about 15% of the window and prompts the model to read selectively
 - Compacts into a short handoff note when the context fills up
 
 PatchPal can't detect your server's window size, so set `PATCHPAL_CONTEXT_LIMIT` to match it:

@@ -178,7 +178,9 @@ Models with small context windows (64K tokens or less, e.g. many local models) u
     - The current request (marked as already in progress) plus a structured handoff note written by the LLM (capped at about 10% of the window)
     - The last assistant reply, if the turn just ended (so a follow-up like "yes" still makes sense)
 
-    The full pre-compaction history is saved to `~/.patchpal/repos/<repo>/history/handoff_<timestamp>.md`, so the agent can find details later with `grep` or `read_lines`. If the handoff note can't be created, PatchPal falls back to pruning tool outputs and suggests running `/clear`.
+    The full pre-compaction history is saved to `~/.patchpal/repos/<repo>/history/handoff_<timestamp>.md`, so the agent can find details later with `grep` or `read_lines`. Only the newest 100 `handoff_*.md` files are kept; older ones are deleted automatically.
+
+    If the handoff note can't be created, PatchPal falls back to pruning tool outputs and suggests running `/clear`. If the result wouldn't be smaller than the current history, PatchPal prints "Handoff note isn't smaller than the history - keeping history" and leaves the conversation unchanged.
 
     If a turn needs more than `PATCHPAL_MAX_HANDOFFS_PER_TURN` compactions (default: 5), the agent stops and suggests a narrower request. This usually means the request can't fit in the window (e.g., reading a large file in full). Reply "continue" to keep going.
 
