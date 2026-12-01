@@ -9,6 +9,10 @@ import threading
 import time
 from typing import Optional
 
+# Delta/message fields providers use for reasoning text, in the same priority order as
+# the agent's capture (llama.cpp/LiteLLM: reasoning_content; others: reasoning, reasoning_text)
+REASONING_FIELDS = ("reasoning_content", "reasoning", "reasoning_text")
+
 
 class StreamRenderer:
     """
@@ -193,6 +197,10 @@ def stream_completion(completion_call, show_progress: bool = True):
 
         # Accumulate response
         accumulated_content = ""
+        # Reasoning text (e.g., gpt-oss, Qwen3, LFM via Ollama/vLLM/llama.cpp), kept under the
+        # field name the provider uses so it can be passed back the same way
+        accumulated_reasoning = ""
+        reasoning_field_name = None
         accumulated_tool_calls = []
         tool_call_slots = {}  # stream index -> position in accumulated_tool_calls
         response_model = None
@@ -245,6 +253,17 @@ def stream_completion(completion_call, show_progress: bool = True):
                 # Accumulate content
                 if hasattr(delta, "content") and delta.content:
                     accumulated_content += delta.content
+
+                # Accumulate reasoning (field name varies by provider; use the first one
+                # seen so a provider that fills several doesn't duplicate the text)
+                for field in REASONING_FIELDS:
+                    if reasoning_field_name not in (None, field):
+                        continue
+                    value = getattr(delta, field, None)
+                    if isinstance(value, str) and value:
+                        accumulated_reasoning += value
+                        reasoning_field_name = field
+                        break
 
                 # Accumulate tool calls
                 if hasattr(delta, "tool_calls") and delta.tool_calls:
@@ -342,6 +361,10 @@ def stream_completion(completion_call, show_progress: bool = True):
         message = Message(
             content=accumulated_content or None, role="assistant", tool_calls=tool_calls_obj
         )
+        # Attach reasoning so the agent can capture it (PATCHPAL_CAPTURE_REASONING) and pass
+        # it back on later turns; without this, streaming silently dropped it
+        if accumulated_reasoning.strip():
+            setattr(message, reasoning_field_name, accumulated_reasoning)
 
         # Create choice object
         choice = Choices(finish_reason=finish_reason or "stop", index=0, message=message)

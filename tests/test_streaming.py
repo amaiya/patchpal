@@ -253,6 +253,105 @@ def test_stream_tool_calls_same_id_repeated():
     assert calls == [("call_1", "read_file", '{"path": "a.md"}')]
 
 
+def _reasoning_chunk(content=None, **reasoning):
+    """Build a streaming chunk whose delta carries reasoning text (e.g., reasoning_content=...)."""
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices
+
+    delta = Delta(content=content)
+    for field, value in reasoning.items():
+        setattr(delta, field, value)
+    return ModelResponseStream(choices=[StreamingChoices(index=0, delta=delta)])
+
+
+def _stream_message(chunks):
+    """Run chunks through stream_completion()'s streaming path and return the message."""
+
+    def completion_call(stream):
+        assert stream, "fell back to non-streaming"
+        return iter(chunks)
+
+    return stream_completion(completion_call, show_progress=True).choices[0].message
+
+
+def test_stream_keeps_reasoning_content():
+    """Reasoning deltas are accumulated and attached to the rebuilt message.
+
+    Regression: streaming kept only content and tool calls, so reasoning from models like
+    gpt-oss (vLLM/llama.cpp) or Qwen3/LFM (Ollama) was dropped and never passed back.
+    """
+    message = _stream_message(
+        [
+            _reasoning_chunk(reasoning_content="I should "),
+            _reasoning_chunk(reasoning_content="read the file."),
+            _reasoning_chunk(content="Reading it now."),
+        ]
+    )
+    assert message.reasoning_content == "I should read the file."
+    assert message.content == "Reading it now."
+
+
+def test_stream_keeps_reasoning_alternate_field_name():
+    """Providers that stream reasoning under `reasoning` keep that field name."""
+    message = _stream_message(
+        [
+            _reasoning_chunk(reasoning="step 1, "),
+            _reasoning_chunk(reasoning="step 2"),
+            _reasoning_chunk(content="done"),
+        ]
+    )
+    assert getattr(message, "reasoning", None) == "step 1, step 2"
+
+
+def test_stream_reasoning_not_duplicated_across_fields():
+    """A provider that fills several reasoning fields with the same text isn't doubled."""
+    message = _stream_message(
+        [
+            _reasoning_chunk(reasoning_content="think", reasoning="think"),
+            _reasoning_chunk(reasoning_content=" more", reasoning=" more"),
+        ]
+    )
+    assert message.reasoning_content == "think more"
+
+
+def test_stream_no_reasoning_leaves_field_empty():
+    """Without reasoning deltas, no reasoning text is attached."""
+    message = _stream_message([_reasoning_chunk(content="hello")])
+    assert not getattr(message, "reasoning_content", None)
+    assert message.content == "hello"
+
+
+def test_streamed_reasoning_is_captured_by_agent(monkeypatch):
+    """End to end: reasoning streamed by the model ends up in the agent's message history."""
+    import litellm
+
+    from patchpal.agent.function_calling import PatchPalAgent
+
+    monkeypatch.setenv("PATCHPAL_STREAM_OUTPUT", "true")
+
+    def fake_completion(**kwargs):
+        assert kwargs.get("stream"), "expected a streaming call"
+        return iter(
+            [
+                _reasoning_chunk(reasoning_content="The user said hi; "),
+                _reasoning_chunk(reasoning_content="reply briefly."),
+                _reasoning_chunk(content="Hi!"),
+            ]
+        )
+
+    monkeypatch.setattr(litellm, "completion", fake_completion)
+
+    agent = PatchPalAgent(model_id="openai/test-model")
+    agent.run("hi")
+
+    assistant = [m for m in agent.messages if m.get("role") == "assistant"]
+    assert assistant, "no assistant message recorded"
+    assert any(
+        "The user said hi; reply briefly." in str(m.get(f, ""))
+        for m in assistant
+        for f in ("reasoning_content", "reasoning", "reasoning_text")
+    ), assistant
+
+
 def test_stream_tool_calls_ollama_style_parallel_calls_not_merged():
     """Ollama (via LiteLLM): each complete call arrives in its own chunk, all with index 0
     but a new id. These must stay separate calls.
