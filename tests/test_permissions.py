@@ -396,6 +396,9 @@ def _ask(manager, cmd):
         "A=1 rm build",
         "time rm build",
         "time -p rm build",
+        "timeout 600 rm build",
+        "timeout -k 5 10s rm build",
+        "timeout 5 sh -c 'rm x'",
         # Multi-word patterns match whole words only
         "git statusx",
     ],
@@ -518,6 +521,10 @@ def test_permissions_disabled_never_asks(tmp_path):
         "cd src && A=1 python x.py",
         # time doesn't hide what follows it
         "time ls > f",
+        "timeout 5 ls > f",
+        # timeout with unclear arguments: what it runs is unknown
+        "timeout $T pytest",
+        "timeout --bogus pytest",
         # awk can run commands and write files
         "awk 'BEGIN{system(\"rm x\")}'",
         "awk '{print > \"out\"}' f",
@@ -554,6 +561,9 @@ def test_side_effects_always_ask(cmd, tmp_path, monkeypatch):
         "find . -exec grep -l x {} +",
         "find . -type f | xargs grep x",
         "time pytest -q",
+        "timeout 600 python -m pytest tests/ -q 2>&1 | tail -3",
+        "timeout -s KILL --preserve-status 1.5m pytest",
+        "timeout --signal=TERM -- 30 git status",
         "grep A=1 f",
     ],
 )
@@ -582,6 +592,7 @@ def test_assignments_and_time_are_skipped_for_the_pattern():
     assert _patterns("A=1 pytest") == ["pytest"]
     assert _patterns("PYTHONPATH=src B=2 pytest -q") == ["pytest"]
     assert _patterns("time -p pytest") == ["pytest"]
+    assert _patterns("timeout -k 5 600 pytest -q") == ["pytest"]
     assert _patterns("cd src && A=1 python x.py") == ["python@src"]
 
 

@@ -207,14 +207,13 @@ def _get_current_datetime_message() -> str:
 
     Called dynamically on each LLM API call to ensure the date is always current.
 
-    Date granularity ONLY (no minute-resolution time): the datetime is sent as a
-    trailing system message after the conversation cache breakpoint, and any
-    change to that trailing suffix invalidates the most-recent prompt-cache write
-    on Bedrock/Anthropic. A minute-resolution clock changed the suffix on every
-    minute rollover, collapsing cache reads to the system-prefix floor on ~every
-    other turn. A date-only string changes at most once per day, so the suffix is
-    byte-identical across a session and the cache is not perturbed. Minute-level
-    precision is not needed for the agent's purposes.
+    Date granularity ONLY (no minute-resolution time): the date is appended to the
+    end of the system message, which is part of the cached prefix. Any change to it
+    invalidates the prompt cache on Bedrock/Anthropic, so a minute-resolution clock
+    would break caching on every minute rollover. A date-only string changes at
+    most once per day, so the system message stays byte-identical across a session
+    and the cache is not perturbed. Minute-level precision is not needed for the
+    agent's purposes.
 
     Returns:
         Formatted date string for injection into system messages
@@ -361,9 +360,8 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
     """Apply prompt caching markers to messages following OpenCode's strategy.
 
     Caches:
-    - The FIRST system message only (the static SYSTEM_PROMPT). The volatile
-      per-call date/time is appended as a trailing system message and is
-      deliberately NOT cached (its content changes every call).
+    - The FIRST system message only (the system prompt, with the date-only
+      line appended at its end). Any later system message is NOT cached.
     - Last 2 non-system messages (recent context, any role except system)
 
     IMPORTANT: AWS Bedrock enforces a hard limit of 4 cache control blocks per request.
@@ -441,11 +439,10 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
     # Find system messages (usually at the start)
     system_messages = [i for i, msg in enumerate(messages) if msg.get("role") == "system"]
 
-    # Only the FIRST system message (the static SYSTEM_PROMPT) is a stable cache
-    # prefix. A trailing system message (the per-call date/time, appended at the
-    # end of the list) must NOT be cached: its content changes every call, so a
-    # breakpoint there is wasted and can invalidate the prefix. Restrict caching
-    # to the first system message only.
+    # Only the FIRST system message (system prompt + date-only line) is a stable
+    # cache prefix. Any later system message must NOT be cached: a breakpoint
+    # there is wasted (Bedrock allows only 4) and volatile content can
+    # invalidate the prefix. Restrict caching to the first system message only.
     system_messages = system_messages[:1]
 
     # Find last 2 non-system messages (recent context)
@@ -460,9 +457,9 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
     # Build list of candidate indices to cache (prioritize system messages)
     candidates = []
 
-    # Add the (single, static) system message first. `system_messages` was
-    # already restricted to the first system message above; the trailing
-    # per-call datetime is deliberately excluded.
+    # Add the (single) system message first. `system_messages` was already
+    # restricted to the first system message above; any later system message
+    # is deliberately excluded.
     for idx in system_messages:
         msg = messages[idx]
         # Check if this message already has any cache markers
@@ -1314,19 +1311,20 @@ Repository root takes priority if both exist."""
             # Show thinking message
             print("\033[2m🤔 Thinking...\033[0m", flush=True)
 
-            # Prepare messages with system prompt and dynamic date/time.
-            # The static SYSTEM_PROMPT is kept FIRST so it (plus the tools block)
-            # forms a stable, byte-identical cacheable prefix across every call.
-            # The volatile date/time is appended at the END instead of in a second
-            # cached system block: placing a per-call-changing string inside the
-            # cached prefix previously invalidated the prefix every call and wasted
-            # a breakpoint (see COST_RECOMMENDATIONS_RANKED.md, Tier 2 fix).
-            # Date/time is regenerated on each call to prevent staleness in long sessions.
-            messages = (
-                [{"role": "system", "content": self.system_prompt}]
-                + self.messages
-                + [{"role": "system", "content": _get_current_datetime_message()}]
-            )
+            # Prepare messages with system prompt and dynamic date.
+            # The date is regenerated on each call (prevents staleness in long
+            # sessions, #62) and appended to the END of the single system message.
+            # It is date-only, so the system message is byte-identical all day and
+            # remains a stable cacheable prefix. It is intentionally NOT sent as a
+            # separate trailing system message: a system message appearing after
+            # the latest turn looks like a new interruption, and models would
+            # acknowledge it ("The date note doesn't change anything...").
+            messages = [
+                {
+                    "role": "system",
+                    "content": f"{self.system_prompt}\n\n{_get_current_datetime_message()}",
+                }
+            ] + self.messages
 
             # Filter images if BLOCK_IMAGES is enabled (for non-vision models or user preference)
             messages = self.image_handler.filter_images_if_blocked(messages)

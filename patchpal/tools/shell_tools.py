@@ -81,6 +81,33 @@ _BLOCK_CLOSERS = {"fi", "done", "esac", "}", ")"}
 # A redirect before the command (2>/dev/null rm x, <in cmd)
 _REDIRECT_FIRST = re.compile(r"\d*[<>]")
 
+# timeout's duration (600, 1.5, 10s, 2m) and its options that take a value
+_TIMEOUT_DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
+_TIMEOUT_VALUE_OPTIONS = {"--signal", "--kill-after"}
+
+
+def _skip_timeout(tokens: List[str], i: int) -> Optional[int]:
+    """Index of the command after "timeout [OPTIONS] DURATION" at tokens[i], or None
+    if the arguments aren't clear (e.g. a duration that is a variable).
+
+    Examples:
+        >>> _skip_timeout("timeout -k 5 --preserve-status 600 pytest -q".split(), 0)
+        5
+    """
+    i += 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        token = tokens[i]
+        i += 1
+        if token == "--":
+            break
+        if token in _TIMEOUT_VALUE_OPTIONS or (
+            not token.startswith("--") and token[-1] in "sk"  # -s SIG, -k DUR, -vk DUR
+        ):
+            i += 1
+    if i < len(tokens) and _TIMEOUT_DURATION.fullmatch(tokens[i]):
+        return i + 1
+    return None
+
 
 def _unquoted(segment: str) -> str:
     """The segment with quoted and escaped text replaced by "_".
@@ -446,9 +473,9 @@ def parse_shell_command(
             else:
                 parts.append(ShellPart(tokens[0].lower(), segment, working_dir, False))
 
-        # Check the command after leading VAR=value assignments, time, and shell
-        # keywords (if, then, do, !, {, ...). An assignment can change what the command
-        # runs (PATH=./bin ls runs ./bin/ls), so no grant can vouch for it.
+        # Check the command after leading VAR=value assignments, time, timeout, and
+        # shell keywords (if, then, do, !, {, ...). An assignment can change what the
+        # command runs (PATH=./bin ls runs ./bin/ls), so no grant can vouch for it.
         all_tokens = list(tokens)
         assigns = timed = keywords = False
         i = 0
@@ -460,6 +487,15 @@ def parse_shell_command(
                 timed = True
                 if i + 1 < len(tokens) and tokens[i + 1] == "-p":
                     i += 1
+            elif token == "timeout":
+                after = _skip_timeout(tokens, i)
+                if after is None:
+                    # Unclear arguments: what it runs is unknown, so no grant can vouch
+                    assigns = True
+                    break
+                timed = True
+                i = after
+                continue
             elif token in _SHELL_KEYWORDS or (token.endswith("()") and len(token) > 2):
                 keywords = True  # also f() of a function definition f() { ...; }
                 if token in _BLOCK_CLOSERS:

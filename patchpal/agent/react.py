@@ -52,9 +52,9 @@ Note: Use built-in tools like read_file instead of shell commands where possible
 
 
 def _get_current_datetime_message() -> str:
-    """Generate current date/time message."""
+    """Generate current date message (date only, matching function_calling.py)."""
     now = datetime.now()
-    return f"# Current Date and Time\nToday is {now.strftime('%A, %B %d, %Y')}. Current time is {now.strftime('%I:%M %p')}."
+    return f"# Current Date\nToday is {now.strftime('%A, %B %d, %Y')}."
 
 
 class ReActAgent:
