@@ -9,6 +9,7 @@ Most recent releases are shown at the top. Each release shows:
 ## 1.0.2 (2026-12-01)
 
 ### new:
+- N/A
 
 ### changed:
 - `echo` and `printf` are now approved by default in `run_shell` (a redirect to a file or a `$(...)` still asks).
