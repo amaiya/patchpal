@@ -83,4 +83,4 @@ When using cloud LLM providers (Anthropic, OpenAI, etc.), token usage directly i
 <!--- **AWS GovCloud Bedrock**: PatchPal automatically detects GovCloud usage and applies ~1.2x pricing multiplier (based on observed Claude Sonnet pricing; may not be accurate for all models)-->
 - Most cloud providers offer usage dashboards showing cache hits and actual charges
 - Set up billing alerts with your provider to avoid surprises
-- Consider local models (vLLM recommended) for high-volume usage or zero API costs
+- Consider [local models](models/local-models.md#choosing-an-inference-engine) for high-volume usage or zero API costs

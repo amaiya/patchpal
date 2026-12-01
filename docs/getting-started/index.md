@@ -89,8 +89,9 @@ This runs PatchPal in an isolated container with:
 1. **Get an API key or a Local LLM Engine**:
    - **[Cloud]** For Anthropic models (default): Sign up at https://console.anthropic.com/
    - **[Cloud]** For OpenAI models: Get a key from https://platform.openai.com/
-   - **[Local]** For vLLM: Install from https://docs.vllm.ai/ (free - no API charges) **Recommended for Local Use**
+   - **[Local]** For vLLM: Install from https://docs.vllm.ai/ (free - no API charges)
    - **[Local]** For Ollama: Install from https://ollama.com/ (⚠️ set `OLLAMA_CONTEXT_LENGTH`, e.g., `16384` or `32768` - see Ollama section below)
+   - **[Local]** Not sure which local engine to use (vLLM, Ollama, PolyStrata, llama.cpp, ...)? See [Choosing an Inference Engine](../models/local-models.md#choosing-an-inference-engine)
    - For other providers: Check the [LiteLLM documentation](https://docs.litellm.ai/docs/providers)
 
 2. **Set up your API key as environment variable**:
@@ -128,6 +129,11 @@ patchpal --model hosted_vllm/openai/gpt-oss-120b
 # Use Ollama (local - set OLLAMA_CONTEXT_LENGTH and PATCHPAL_CONTEXT_LIMIT to the same window)
 export OLLAMA_CONTEXT_LENGTH=16384 # or set the context length in the Ollama app's Settings
 PATCHPAL_CONTEXT_LIMIT=16384 patchpal --model ollama_chat/gemma4:e4b
+
+# Use any OpenAI-compatible server (e.g., PolyStrata, llama.cpp, LM Studio) - include /v1 in the URL
+# OPENAI_API_KEY can be any non-empty value if the server doesn't check keys
+OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=dummy PATCHPAL_CONTEXT_LIMIT=32768 \
+  patchpal --model openai/<served-model-name>
 
 # Or set the model via environment variable
 export PATCHPAL_MODEL=anthropic/claude-opus-4-5

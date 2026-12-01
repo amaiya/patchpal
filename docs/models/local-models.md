@@ -2,24 +2,30 @@
 description: "Run PatchPal with local LLMs via vLLM, Ollama, llama.cpp, or any OpenAI-compatible API. Covers tool calling, small context windows (TinyAgent), and ReAct mode."
 ---
 
-# Using Local Models (vLLM & Ollama)
+# Using Local Models
 
 Run models locally on your machine without needing API keys or internet access.
 
-**⚠️ IMPORTANT: For local models, we recommend vLLM.**
+## Choosing an Inference Engine
 
-vLLM provides:
-- ✅ Robust multi-turn tool calling
-- ✅ 3-10x faster inference than Ollama
-- ✅ Production-ready reliability
+PatchPal works with any engine that supports tool calling. Which one fits best depends mostly on your hardware:
+
+| Your setup | Suggested engine | How to connect |
+|------------|------------------|----------------|
+| Server/datacenter GPUs, or a shared server for several users | [vLLM](#vllm) (or SGLang) | `hosted_vllm/` prefix |
+| A single consumer NVIDIA GPU (8–24 GB) running larger MoE models | [PolyStrata](#openai-compatible-endpoints) (keeps part of the model in system RAM) | `openai/` prefix |
+| Apple Silicon, or the simplest setup | [Ollama](#ollama) or llama.cpp | `ollama_chat/` or `openai/` prefix |
+| Anything else with an OpenAI-compatible API (LM Studio, internal proxies, etc.) | — | [`openai/` prefix](#openai-compatible-endpoints) |
+
+Whichever engine you use, run a recent version. Many tool-calling problems with local models come from bugs in older engine versions (chat templates and tool-call parsing), not from the model.
 
 **For models without native function calling support**, PatchPal includes a [ReAct agent mode](#react-mode-for-models-without-function-calling) that uses text-based tool invocation instead of native function calling APIs.
 
 **For small context windows** (64K or less, common with local servers), PatchPal uses [TinyAgent](#small-context-windows-tinyagent) once you set `PATCHPAL_CONTEXT_LIMIT` to your window size.
 
-## vLLM (Recommended for Local Models)
+## vLLM
 
-vLLM is significantly faster than Ollama due to optimized inference with continuous batching and PagedAttention.
+vLLM is a high-throughput inference server (continuous batching, PagedAttention) with robust multi-turn tool calling. It's a good fit for GPU servers and for serving several users at once.
 
 **Important:** vLLM >= 0.10.2 is required for proper tool calling support.
 
@@ -76,7 +82,7 @@ export HOSTED_VLLM_API_KEY=token-abc123
 patchpal --model hosted_vllm/openai/gpt-oss-120b
 ```
 
-**Recommended models for vLLM:**
+**Example models for vLLM:**
 - `openai/gpt-oss-120b` - OpenAI's open-source model (use parser: `openai`)
 - `openai/gpt-oss-20b` - Smaller variant, good for lower-resource setups (use parser: `openai`)
 
@@ -278,7 +284,7 @@ docker exec -it ollama ollama run glm-4.7-flash:q4_K_M
 >>> /show parameters
 ```
 
-**Recommended Models for Tool Calling:**
+**Example Models for Tool Calling:**
 
 - `gpt-oss:120b` - OpenAI's open-source model
 - `glm-4.7-flash:q4_K_M` - Z.ai's GLM model, excellent tool calling
@@ -392,10 +398,7 @@ This configuration applies to any model with internal CoT reasoning:
 
 **Performance Note:**
 
-While Ollama now works with proper configuration, vLLM is still recommended for production use due to:
-- 3-10x faster inference
-- More robust tool calling implementation
-- Better memory management
+Ollama is the simplest way to get started, especially on Apple Silicon. For serving several users or running on GPU servers, vLLM usually gives higher throughput. See [Choosing an Inference Engine](#choosing-an-inference-engine).
 
 **Examples:**
 
@@ -406,7 +409,7 @@ patchpal --model ollama_chat/qwen3:32b
 patchpal --model ollama_chat/gpt-oss:120b
 patchpal --model ollama_chat/glm-4.7-flash:q4_K_M
 
-# vLLM (recommended for production)
+# vLLM
 patchpal --model hosted_vllm/openai/gpt-oss-120b
 ```
 
