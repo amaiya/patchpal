@@ -13,6 +13,10 @@ export PATCHPAL_LITELLM_KWARGS='{"reasoning_effort": "high", "temperature": 0.7}
 # Use for: reasoning models (gpt-oss, deepseek-reasoner), temperature, max_tokens, etc.
 # See: https://docs.litellm.ai/docs/completion/input
 
+# Turn off thinking for Ollama reasoning models (e.g., LFM, Qwen3); sent to Ollama as think=false.
+# Must be exactly "none" ("low"/"medium" keep it on). gpt-oss can't turn it off (use "low").
+export PATCHPAL_LITELLM_KWARGS='{"reasoning_effort": "none"}'
+
 # AWS GovCloud Bedrock example (static access keys)
 export PATCHPAL_LITELLM_KWARGS='{"aws_region_name": "fill in", "aws_bedrock_runtime_endpoint": "fill in", "aws_access_key_id": "fill in", "aws_secret_access_key": "fill in"}'
 ```
