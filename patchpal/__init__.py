@@ -1,6 +1,6 @@
 """PatchPal - An open-source Claude Code clone implemented purely in Python."""
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 from patchpal.agent import create_agent, create_react_agent, create_tiny_agent
 from patchpal.cli.autopilot import autopilot_loop
