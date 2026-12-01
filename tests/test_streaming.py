@@ -464,3 +464,301 @@ def test_renderer_does_not_draw_while_paused(capsys):
     renderer.resume()
     renderer._render()
     assert "Generating" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# Anthropic extended thinking: thinking blocks must survive streaming
+# ---------------------------------------------------------------------------
+
+
+def _anthropic_chunks(events):
+    """Turn raw Anthropic stream events into chunks using LiteLLM's own parser, so the
+    tests follow LiteLLM's real chunk format instead of a hand-written imitation."""
+    from litellm.llms.anthropic.chat.handler import ModelResponseIterator
+
+    parser = ModelResponseIterator(streaming_response=None, sync_stream=True)
+    return [parser.chunk_parser(event) for event in events]
+
+
+def _message_start():
+    return {
+        "type": "message_start",
+        "message": {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-test",
+            "content": [],
+            "stop_reason": None,
+            "usage": {"input_tokens": 10, "output_tokens": 1},
+        },
+    }
+
+
+def _thinking_block(index, pieces, signature):
+    events = [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        }
+    ]
+    for piece in pieces:
+        events.append(
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "thinking_delta", "thinking": piece},
+            }
+        )
+    if signature:
+        events.append(
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "signature_delta", "signature": signature},
+            }
+        )
+    events.append({"type": "content_block_stop", "index": index})
+    return events
+
+
+def _redacted_block(index, data):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "redacted_thinking", "data": data},
+        },
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _tool_use_block(index, tool_id, name, arguments):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "tool_use", "id": tool_id, "name": name, "input": {}},
+        },
+        {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "input_json_delta", "partial_json": arguments},
+        },
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _message_end(stop_reason="tool_use"):
+    return [
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": stop_reason},
+            "usage": {"output_tokens": 20},
+        },
+        {"type": "message_stop"},
+    ]
+
+
+def test_stream_keeps_anthropic_thinking_blocks():
+    """Thinking text pieces are joined into one block with its signature; redacted blocks
+    are kept as they arrive; tool calls are unaffected.
+
+    Regression: streaming dropped thinking blocks, so with extended thinking on, LiteLLM
+    (modify_params) removed the thinking setting after the first tool call.
+    """
+    events = (
+        [_message_start()]
+        + _thinking_block(0, ["Need the ", "weather."], "SIG_abc==")
+        + _redacted_block(1, "REDACTED_xyz")
+        + _tool_use_block(2, "toolu_1", "get_weather", '{"location": "Paris"}')
+        + _message_end()
+    )
+    message = _stream_message(_anthropic_chunks(events))
+
+    assert message.thinking_blocks == [
+        {"type": "thinking", "thinking": "Need the weather.", "signature": "SIG_abc=="},
+        {"type": "redacted_thinking", "data": "REDACTED_xyz"},
+    ]
+    assert [(c.id, c.function.name, c.function.arguments) for c in message.tool_calls] == [
+        ("toolu_1", "get_weather", '{"location": "Paris"}')
+    ]
+
+
+def test_stream_keeps_signature_only_thinking_block():
+    """Models that return only a signature (empty thinking text) still get their block,
+    which the API requires to be passed back."""
+    events = (
+        [_message_start()]
+        + _thinking_block(0, [], "SIG_only==")
+        + _tool_use_block(1, "toolu_1", "read_file", '{"path": "a.md"}')
+        + _message_end()
+    )
+    message = _stream_message(_anthropic_chunks(events))
+    assert message.thinking_blocks == [
+        {"type": "thinking", "thinking": "", "signature": "SIG_only=="}
+    ]
+
+
+def test_stream_keeps_multiple_thinking_blocks_separate():
+    """Interleaved thinking: each block keeps its own text and signature."""
+    events = (
+        [_message_start()]
+        + _thinking_block(0, ["first ", "thought"], "SIG_1")
+        + _thinking_block(1, ["second thought"], "SIG_2")
+        + _tool_use_block(2, "toolu_1", "read_file", '{"path": "a.md"}')
+        + _message_end()
+    )
+    message = _stream_message(_anthropic_chunks(events))
+    assert message.thinking_blocks == [
+        {"type": "thinking", "thinking": "first thought", "signature": "SIG_1"},
+        {"type": "thinking", "thinking": "second thought", "signature": "SIG_2"},
+    ]
+
+
+def test_stream_drops_unsigned_thinking_text():
+    """Thinking text with no signature (e.g., a cut-off stream) isn't passed back as a
+    block, since the API rejects unsigned blocks."""
+    events = [_message_start()] + _thinking_block(0, ["cut off"], None)
+    message = _stream_message(_anthropic_chunks(events))
+    assert not getattr(message, "thinking_blocks", None)
+
+
+def test_stream_without_thinking_has_no_thinking_blocks():
+    """Ordinary responses don't get a thinking_blocks field."""
+    message = _stream_message([_reasoning_chunk(content="hello")])
+    assert not getattr(message, "thinking_blocks", None)
+
+
+def test_streamed_thinking_blocks_keep_thinking_enabled_on_next_request(monkeypatch):
+    """Round trip: with the streamed blocks in the history, LiteLLM keeps the thinking
+    setting and sends the blocks back unchanged before the tool_use block."""
+    import litellm
+    from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+
+    monkeypatch.setattr(litellm, "modify_params", True)
+
+    events = (
+        [_message_start()]
+        + _thinking_block(0, ["Need the ", "weather."], "SIG_abc==")
+        + _redacted_block(1, "REDACTED_xyz")
+        + _tool_use_block(2, "toolu_1", "get_weather", '{"location": "Paris"}')
+        + _message_end()
+    )
+    message = _stream_message(_anthropic_chunks(events))
+
+    tool_call = message.tool_calls[0]
+    history = [
+        {"role": "user", "content": "Weather in Paris?"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": tool_call.id,
+                    "type": "function",
+                    "function": {
+                        "name": tool_call.function.name,
+                        "arguments": tool_call.function.arguments,
+                    },
+                }
+            ],
+            "thinking_blocks": message.thinking_blocks,
+        },
+        {"role": "tool", "tool_call_id": tool_call.id, "content": "88F"},
+    ]
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get the weather",
+                "parameters": {"type": "object", "properties": {"location": {"type": "string"}}},
+            },
+        }
+    ]
+    request = AnthropicConfig().transform_request(
+        model="claude-sonnet-4-5",
+        messages=history,
+        optional_params={
+            "thinking": {"type": "enabled", "budget_tokens": 2000},
+            "tools": tools,
+            "max_tokens": 4000,
+        },
+        litellm_params={},
+        headers={},
+    )
+
+    assert "thinking" in request, "LiteLLM dropped the thinking setting"
+    assistant = [m for m in request["messages"] if m["role"] == "assistant"][0]
+    assert [block["type"] for block in assistant["content"]] == [
+        "thinking",
+        "redacted_thinking",
+        "tool_use",
+    ]
+    assert assistant["content"][0] == {
+        "type": "thinking",
+        "thinking": "Need the weather.",
+        "signature": "SIG_abc==",
+    }
+    assert assistant["content"][1] == {"type": "redacted_thinking", "data": "REDACTED_xyz"}
+
+
+def test_streamed_thinking_blocks_are_saved_by_agent(monkeypatch):
+    """End to end: thinking blocks streamed by an Anthropic model are saved with the
+    assistant message in the agent's history, so they're sent back with the tool result."""
+    import litellm
+
+    from patchpal.agent.function_calling import PatchPalAgent
+
+    monkeypatch.setenv("PATCHPAL_STREAM_OUTPUT", "true")
+
+    calls = []
+
+    def fake_completion(**kwargs):
+        assert kwargs.get("stream"), "expected a streaming call"
+        calls.append(kwargs)
+        if len(calls) == 1:
+            events = (
+                [_message_start()]
+                + _thinking_block(0, ["Check ", "the file."], "SIG_agent==")
+                + _tool_use_block(1, "toolu_1", "read_file", '{"path": "missing_file.md"}')
+                + _message_end()
+            )
+        else:
+            events = (
+                [_message_start()]
+                + [
+                    {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {"type": "text", "text": ""},
+                    },
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "text_delta", "text": "Done."},
+                    },
+                    {"type": "content_block_stop", "index": 0},
+                ]
+                + _message_end("end_turn")
+            )
+        return iter(_anthropic_chunks(events))
+
+    monkeypatch.setattr(litellm, "completion", fake_completion)
+
+    agent = PatchPalAgent(model_id="anthropic/claude-sonnet-4-5")
+    agent.run("read missing_file.md")
+
+    tool_call_messages = [
+        m for m in agent.messages if m.get("role") == "assistant" and m.get("tool_calls")
+    ]
+    assert tool_call_messages, "no assistant tool-call message recorded"
+    assert tool_call_messages[0].get("thinking_blocks") == [
+        {"type": "thinking", "thinking": "Check the file.", "signature": "SIG_agent=="}
+    ]
+    # The second request carried the blocks back with the tool result
+    assert len(calls) >= 2
+    sent = [m for m in calls[1]["messages"] if m.get("role") == "assistant" and m.get("tool_calls")]
+    assert sent and sent[0].get("thinking_blocks"), "thinking blocks not sent back"

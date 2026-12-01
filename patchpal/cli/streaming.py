@@ -14,6 +14,13 @@ from typing import Optional
 REASONING_FIELDS = ("reasoning_content", "reasoning", "reasoning_text")
 
 
+def _field(obj, name):
+    """Read a field from a dict or an object (LiteLLM uses both for thinking blocks)."""
+    if isinstance(obj, dict):
+        return obj.get(name)
+    return getattr(obj, name, None)
+
+
 class StreamRenderer:
     """
     Renders streaming LLM responses with a spinner and token counter.
@@ -230,6 +237,10 @@ def stream_completion(
         # field name the provider uses so it can be passed back the same way
         accumulated_reasoning = ""
         reasoning_field_name = None
+        # Anthropic extended thinking: complete blocks to pass back with tool calls
+        # (the API requires them unchanged, signature included)
+        thinking_blocks = []
+        thinking_parts = []  # text of the thinking block being streamed
         accumulated_tool_calls = []
         tool_call_slots = {}  # stream index -> position in accumulated_tool_calls
         response_model = None
@@ -312,6 +323,31 @@ def stream_completion(
                                 shown = shown.lstrip("\n")  # don't start with a blank line
                             print(f"\033[2m{shown}", end="", flush=True)
                         break
+
+                # Accumulate Anthropic thinking blocks. LiteLLM streams a block's text in
+                # pieces, then its signature in a separate piece; redacted blocks arrive whole.
+                for fragment in getattr(delta, "thinking_blocks", None) or []:
+                    if _field(fragment, "type") == "redacted_thinking":
+                        thinking_parts = []
+                        data = _field(fragment, "data")
+                        if data:
+                            thinking_blocks.append({"type": "redacted_thinking", "data": data})
+                        continue
+                    text = _field(fragment, "thinking")
+                    if text:
+                        thinking_parts.append(text)
+                    signature = _field(fragment, "signature")
+                    if signature:
+                        # The signature ends the block. Text can be empty (e.g., models
+                        # that return only the signature); the block is still required.
+                        thinking_blocks.append(
+                            {
+                                "type": "thinking",
+                                "thinking": "".join(thinking_parts),
+                                "signature": signature,
+                            }
+                        )
+                        thinking_parts = []
 
                 # Answer text or a tool call ends the reasoning block
                 if reasoning_open and (
@@ -422,6 +458,11 @@ def stream_completion(
         # it back on later turns; without this, streaming silently dropped it
         if accumulated_reasoning.strip():
             setattr(message, reasoning_field_name, accumulated_reasoning)
+        # Attach Anthropic thinking blocks, as a non-streaming response has them. Without
+        # them, LiteLLM drops the thinking setting after the first tool call (modify_params).
+        # Text without a signature is left out: the API rejects unsigned blocks.
+        if thinking_blocks:
+            message.thinking_blocks = thinking_blocks
 
         # Create choice object
         choice = Choices(finish_reason=finish_reason or "stop", index=0, message=message)
