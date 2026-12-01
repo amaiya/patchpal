@@ -1,7 +1,7 @@
 # PatchPal — A Python-Native AI Coding and Automation Agent
 
 <!--![PatchPal Screenshot](assets/patchpal_screenshot.png)-->
-<img src="https://raw.githubusercontent.com/amaiya/patchpal/refs/heads/main/assets/patchpal_screenshot.png" alt="PatchPal Screenshot" width="650"/>
+<img src="https://raw.githubusercontent.com/amaiya/patchpal/refs/heads/main/assets/patchpal_screenshot.png" alt="PatchPal Screenshot" width="800"/>
 
 > Batteries-included by default, lightweight when you need it. Runs on local and small-context models, sandboxed on Linux, macOS, and Windows. Use it from the terminal or as a Python SDK.
 
