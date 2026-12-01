@@ -1,7 +1,8 @@
 """Shell command execution tools."""
 
+import platform
 import subprocess
-from typing import Optional
+from typing import List, NamedTuple, Optional
 
 from patchpal.config import config
 from patchpal.tools import common
@@ -84,172 +85,172 @@ def _extract_command_from_exec_wrapper(command_part: str) -> Optional[str]:
     return None
 
 
-def _extract_shell_command_info(cmd: str) -> tuple[Optional[str], Optional[str]]:
-    """Extract the meaningful command pattern and working directory from a shell command.
+# Text that runs another command inside a command line ($(...), `...`, <(...), >(...)).
+# A part containing one is never auto-approved by a command pattern.
+_SUBSTITUTION_MARKERS = ("$(", "`", "<(", ">(")
 
-    Handles compound commands (&&, ||, ;, |) by identifying the primary
-    command being executed and any cd commands that change the working directory.
-    Also detects command execution wrappers (find -exec, xargs, sh -c) and extracts
-    the actual command being executed.
+# Shells whose -c argument is itself a command line
+_SHELL_WRAPPERS = ("sh", "bash", "zsh", "ksh", "dash")
+_POWERSHELL_PREFIXES = ("powershell -command", "pwsh -command", "powershell -c", "pwsh -c")
 
-    Args:
-        cmd: The shell command string
 
-    Returns:
-        Tuple of (command_pattern, working_directory)
-        - command_pattern: The primary command name (e.g., 'python')
-        - working_directory: The directory if cd is used, None otherwise
+def _split_shell_segments(cmd: str, honor_quotes: Optional[bool] = None) -> List[str]:
+    """Split a command line into simple commands on &&, ||, ;, &, |, |& and newlines.
+
+    Redirections such as 2>&1, >&2 and &> are not separators.
+
+    With honor_quotes (the default except on Windows), separators inside quotes don't
+    split and backslash escapes are honoured, as in POSIX shells. On Windows (cmd.exe
+    has different quoting rules), or if the quotes are unbalanced, every separator
+    splits: this may split more than the shell does, but never hides a command.
 
     Examples:
-        >>> _extract_shell_command_info("pytest tests/")
-        ('pytest', None)
-        >>> _extract_shell_command_info("cd /tmp && python script.py")
-        ('python', '/tmp')
-        >>> _extract_shell_command_info("cd src && ls -la | grep test")
-        ('ls', 'src')
-        >>> _extract_shell_command_info("find . -exec sed -i 's/a/b/g' {} +")
-        ('sed', None)
-        >>> _extract_shell_command_info("xargs rm -rf")
-        ('rm', None)
+        >>> _split_shell_segments("pytest -q 2>&1 | tail -1; git add x && git commit")
+        ['pytest -q 2>&1 ', ' tail -1', ' git add x ', ' git commit']
     """
-    if not cmd or not cmd.strip():
-        return None, None
+    if honor_quotes is None:
+        honor_quotes = platform.system() != "Windows"
 
-    # First, check for command execution wrappers that delegate to other commands
-    # These are security-sensitive because they can bypass the harmless command list
-    cmd_lower = cmd.strip().lower()
+    segments: List[str] = []
+    buf: List[str] = []
+    quote: Optional[str] = None
+    i, n = 0, len(cmd)
 
-    # powershell -Command or pwsh -Command: extract the PowerShell cmdlet
-    # Examples: powershell -Command "Get-ChildItem", pwsh -c "Select-String"
-    # IMPORTANT: Check this BEFORE sh -c to avoid matching "sh -c" inside "pwsh -Command"
-    # Check longer patterns first to avoid substring matching issues
-    for ps_prefix in ["powershell -command", "pwsh -command", "powershell -c", "pwsh -c"]:
-        if cmd_lower.startswith(ps_prefix):
-            # Find what comes after the -Command/-c flag
-            idx = len(ps_prefix)
-            remainder = cmd[idx:].strip()
-            # The command is usually in quotes, extract first token
-            if remainder:
-                # Remove leading and trailing quotes
-                remainder = remainder.strip("\"'")
-                tokens = remainder.split()
-                if tokens:
-                    # PowerShell cmdlets are case-insensitive, return in lowercase for matching
-                    first_token = tokens[0].lower()
-                    return first_token, None
+    def end_segment():
+        segments.append("".join(buf))
+        buf.clear()
 
-    # sh -c, bash -c, etc.: extract the command string
-    for shell_cmd in ["sh -c", "bash -c", "zsh -c", "ksh -c", "dash -c"]:
-        if shell_cmd in cmd_lower:
-            # Find what comes after the -c flag
-            idx = cmd_lower.index(shell_cmd) + len(shell_cmd)
-            remainder = cmd[idx:].strip()
-            # The command is usually in quotes, extract first token and possibly flag
-            if remainder:
-                # Remove leading quotes
-                remainder = remainder.lstrip("\"'")
-                tokens = remainder.split()
-                if tokens:
-                    first_token = tokens[0]
-                    # Check if there's a flag (e.g., sed -n)
-                    if len(tokens) > 1 and tokens[1].startswith("-"):
-                        first_token = f"{first_token} {tokens[1]}"
-                    return first_token, None
+    while i < n:
+        ch = cmd[i]
+        if honor_quotes:
+            if quote == "'":
+                buf.append(ch)
+                if ch == "'":
+                    quote = None
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n:
+                buf.append(cmd[i : i + 2])
+                i += 2
+                continue
+            if quote == '"':
+                buf.append(ch)
+                if ch == '"':
+                    quote = None
+                i += 1
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+                i += 1
+                continue
 
-    # eval: extract the command being evaluated
-    if cmd_lower.startswith("eval "):
-        remainder = cmd[5:].strip().lstrip("\"'")
-        tokens = remainder.split()
-        if tokens:
-            first_token = tokens[0]
-            # Check if there's a flag (e.g., sed -n)
-            if len(tokens) > 1 and tokens[1].startswith("-"):
-                first_token = f"{first_token} {tokens[1]}"
-            return first_token, None
+        nxt = cmd[i + 1] if i + 1 < n else ""
+        if ch in (";", "\n", "\r"):
+            end_segment()
+            i += 1
+        elif ch == "|":
+            end_segment()
+            i += 2 if nxt in ("|", "&") else 1  # ||, |&
+        elif ch == "&":
+            prev = cmd[i - 1] if i > 0 else ""
+            if prev in ("<", ">") or nxt == ">":  # 2>&1, <&3, &> file
+                buf.append(ch)
+                i += 1
+            else:
+                end_segment()
+                i += 2 if nxt == "&" else 1  # &&, &
+        else:
+            buf.append(ch)
+            i += 1
 
-    # Shell operators that indicate compound commands
-    # Split by && and || first (they group tighter than ;)
-    # IMPORTANT: newline is also a command separator - without splitting on it, a
-    # multi-line command like "cd /tmp\npython evil.py" would be tokenized as one
-    # blob and misidentified as just "cd" (which is auto-granted as harmless),
-    # completely bypassing the permission check for the real command on the second line.
-    compound_operators = ["&&", "||", ";", "\n"]
+    if quote is not None:
+        # Unbalanced quotes: split on every separator instead
+        return _split_shell_segments(cmd, honor_quotes=False)
 
-    # Split by compound operators to find all sub-commands
-    commands = [cmd]
-    for op in compound_operators:
-        new_commands = []
-        for c in commands:
-            # Split but keep track of which parts are commands
-            parts = c.split(op)
-            new_commands.extend(parts)
-        commands = new_commands
+    end_segment()
+    return segments
 
-    # Now also handle pipes within each command
-    # Pipes are different - we want the first command in a pipe chain
-    pipe_split_commands = []
-    for c in commands:
-        pipe_parts = c.split("|")
-        # For pipes, we only care about the first command (before the pipe)
-        pipe_split_commands.append(pipe_parts[0])
 
-    commands = pipe_split_commands
+def _unwrap_shell_command(segment: str) -> Optional[str]:
+    """Return the command line that a wrapper runs (sh -c "...", eval ..., pwsh -c "..."), else None."""
+    lower = segment.lower()
+    prefixes = [f"{w} -c" for w in _SHELL_WRAPPERS] + list(_POWERSHELL_PREFIXES) + ["eval"]
+    for prefix in prefixes:
+        if lower == prefix or lower.startswith(prefix + " "):
+            inner = segment[len(prefix) :].strip()
+            if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("'", '"'):
+                inner = inner[1:-1]
+            return inner
+    return None
 
-    # Commands that change directory or set context (not the actual operation)
-    context_commands = {"cd", "pushd", "popd"}
-    setup_commands = {"export", "set", "unset", "source", "."}
 
-    # Track if we see a cd command and what directory it goes to
-    working_dir = None
-    primary_command = None
+class ShellPart(NamedTuple):
+    """One command of a shell command line, as checked for permission.
 
-    for command_part in commands:
-        command_part = command_part.strip()
-        if not command_part:
-            continue
+    Attributes:
+        name: Command name for grants, lowercase (e.g. "git"; for find -exec and
+            xargs, the command they run, e.g. "grep -l")
+        command: The command's text (e.g. "git status --short"), for multi-word grants
+        working_dir: Directory set by a preceding cd, if any
+        auto_grantable: False if the command runs a command substitution ($(...),
+            backticks, <(...)) or wrappers nest too deeply: no grant can vouch for it
+    """
 
-        tokens = command_part.split()
-        if not tokens:
-            continue
+    name: str
+    command: str
+    working_dir: Optional[str] = None
+    auto_grantable: bool = True
 
-        first_token = tokens[0]
+    @property
+    def pattern(self) -> str:
+        """Grant pattern: "name@directory" after a cd, else "name" (@, not :, for C:\\ paths)."""
+        return f"{self.name}@{self.working_dir}" if self.working_dir else self.name
 
-        # If it's a cd command, extract the target directory
-        if first_token in context_commands:
-            if first_token == "cd" and len(tokens) > 1:
+
+def parse_shell_command(
+    cmd: str, _depth: int = 0, _working_dir: Optional[str] = None
+) -> List[ShellPart]:
+    """Break a command line into the commands that each need permission.
+
+    Every command in a chain or pipeline (&&, ||, ;, &, |, newlines) is a part, and so
+    is every command run by sh -c, bash -c, eval or powershell -Command. cd, pushd and
+    popd only set the directory of the parts after them, unless they are the only command.
+
+    Examples:
+        >>> [p.pattern for p in parse_shell_command("cd /tmp && python x.py | grep y")]
+        ['python@/tmp', 'grep@/tmp']
+        >>> [p.name for p in parse_shell_command("find . -exec grep -l x {} +; xargs rm")]
+        ['grep -l', 'rm']
+    """
+    parts: List[ShellPart] = []
+    working_dir = _working_dir
+    segments = [s.strip() for s in _split_shell_segments(cmd) if s.strip()]
+
+    for segment in segments:
+        tokens = segment.split()
+        auto_grantable = not any(marker in segment for marker in _SUBSTITUTION_MARKERS)
+
+        if tokens[0] in ("cd", "pushd", "popd") and auto_grantable:
+            if tokens[0] == "cd" and len(tokens) > 1:
                 working_dir = tokens[1]
             continue
 
-        # Skip setup commands
-        if first_token in setup_commands:
+        inner = _unwrap_shell_command(segment)
+        if inner and _depth < 3:
+            parts.extend(parse_shell_command(inner, _depth + 1, working_dir))
             continue
+        if inner:
+            auto_grantable = False  # wrappers nested too deeply
 
-        # Check if this command is an execution wrapper (find -exec, xargs, etc.)
-        # Extract the actual command being executed for security purposes
-        extracted_cmd = _extract_command_from_exec_wrapper(command_part)
-        if extracted_cmd:
-            primary_command = extracted_cmd
-            # Don't break - keep looking for cd commands that might come after
-            # But we have our primary command now
-            if working_dir is not None:
-                break
-            continue
+        name = _extract_command_from_exec_wrapper(segment) or tokens[0]
+        parts.append(ShellPart(name.lower(), segment, working_dir, auto_grantable))
 
-        # This is the primary command
-        if not primary_command:
-            primary_command = first_token
-            # If we already found the primary command, we're done
-            # (don't need to look at commands after the main one)
-            if working_dir is not None or first_token not in context_commands:
-                break
+    if not parts and segments:
+        # Only cd/pushd/popd: the command is the directory change itself
+        parts.append(ShellPart(segments[0].split()[0].lower(), segments[0], working_dir))
 
-    # If we didn't find a primary command (e.g., only "cd /tmp"), use first token
-    if not primary_command:
-        first_command = commands[0].strip() if commands else ""
-        first_token = first_command.split()[0] if first_command.split() else None
-        primary_command = first_token
-
-    return primary_command, working_dir
+    return parts
 
 
 def run_shell(cmd: str) -> str:
@@ -265,23 +266,8 @@ def run_shell(cmd: str) -> str:
     Raises:
         ValueError: If command contains forbidden operations
     """
-    # Check permission before proceeding
-    permission_manager = _get_permission_manager()
-    description = f"   {cmd}"
-    # Extract meaningful command pattern and working directory, handling compound commands
-    command_name, working_dir = _extract_shell_command_info(cmd)
-
-    # Create composite pattern: "command@directory" for cd commands, just "command" otherwise
-    # Using @ separator for cross-platform compatibility (: would conflict with Windows paths like C:\temp)
-    if working_dir and command_name:
-        pattern = f"{command_name}@{working_dir}"
-    else:
-        pattern = command_name
-
-    # Pass working_dir separately for display purposes
-    if not permission_manager.request_permission(
-        "run_shell", description, pattern=pattern, context=working_dir, full_command=cmd
-    ):
+    # Every command in a chain, pipeline or sh -c must be approved on its own
+    if not _get_permission_manager().request_shell_permission(cmd, parse_shell_command(cmd)):
         return "Operation cancelled by user."
 
     _operation_limiter.check_limit(f"run_shell({cmd[:50]}...)")

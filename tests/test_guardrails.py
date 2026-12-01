@@ -437,6 +437,12 @@ def test_comprehensive_security_demo(temp_repo, monkeypatch):
         "request_permission",
         mock_request_permission,
     )
+    # run_shell asks through request_shell_permission (every command in the line)
+    monkeypatch.setattr(
+        patchpal.permissions.PermissionManager,
+        "request_shell_permission",
+        lambda self, cmd, parts: True,
+    )
 
     # ----------------------------
     # Access functions via module

@@ -6,6 +6,18 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
+## 1.0.2 (TBD)
+
+### new:
+- N/A
+
+### changed:
+- N/A
+
+### fixed:
+- Fixed `run_shell` running chained commands without permission when the line started with an auto-approved command (e.g., `python -m pytest ...; git commit ...`): every command in a chain, pipeline, or `sh -c`/`eval` wrapper must now be approved.
+
+
 ## 1.0.1 (2026-11-30)
 
 ### new:
