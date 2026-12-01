@@ -17,6 +17,7 @@ Most recent releases are shown at the top. Each release shows:
 ### fixed:
 - Fixed `run_shell` running chained commands without permission when the line started with an auto-approved command (e.g., `python -m pytest ...; git commit ...`): every command in a chain, pipeline, or `sh -c`/`eval` wrapper must now be approved.
 - Fixed `run_shell` auto-approving commands with side effects: redirects to a file (e.g., `ls > ~/.bashrc`), `awk` programs that can run commands or write files (`system()`, `getline`, `print >`), and `find -delete`/`-fprint` now always ask, and every command run by `find -exec` is checked, not just the first.
+- Fixed `run_shell` checking `VAR=value` and `time` instead of the command after them: "don't ask again" for `A=1 pytest` let `A=1 rm build` run, and `time rm build` ran without asking. Commands that set a variable this way now always ask.
 
 
 ## 1.0.1 (2026-11-30)

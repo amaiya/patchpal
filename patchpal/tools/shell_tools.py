@@ -66,6 +66,9 @@ _HARMLESS_REDIRECT_TARGETS = {"/dev/null", "/dev/stdout", "/dev/stderr", "nul"}
 
 _REDIRECT = re.compile(r">+\|?(&?)\s*([^\s<>]*)")
 
+# A shell variable assignment: VAR=value
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
 
 def _unquoted(segment: str) -> str:
     """The segment with quoted and escaped text replaced by "_".
@@ -302,7 +305,30 @@ def parse_shell_command(
 
     for segment in segments:
         tokens = segment.split()
-        auto_grantable = _is_vouchable(segment, tokens)
+
+        # Check the command after leading VAR=value assignments and time. An
+        # assignment can change what the command runs (PATH=./bin ls runs ./bin/ls),
+        # so no grant can vouch for it.
+        assigns = False
+        i = 0
+        while i < len(tokens):
+            if _ASSIGNMENT.match(tokens[i]):
+                assigns = True
+            elif tokens[i] == "time":
+                if i + 1 < len(tokens) and tokens[i + 1] == "-p":
+                    i += 1
+            else:
+                break
+            i += 1
+        if i == len(tokens):
+            # Only assignments (PATH=./bin also applies to the commands after it) or time
+            vouchable = not assigns and _is_vouchable(segment, tokens)
+            parts.append(ShellPart(tokens[0].lower(), segment, working_dir, vouchable))
+            continue
+        if i:
+            tokens = tokens[i:]
+            segment = " ".join(tokens)
+        auto_grantable = not assigns and _is_vouchable(segment, tokens)
 
         if tokens[0] in ("cd", "pushd", "popd") and auto_grantable:
             if tokens[0] == "cd" and len(tokens) > 1:

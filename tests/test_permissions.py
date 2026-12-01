@@ -392,6 +392,10 @@ def _ask(manager, cmd):
         # Every command find runs is checked, not just the first
         "find . -exec grep -q x {} \\; -exec rm {} \\;",
         "find . -ok rm {} \\;",
+        # The command after VAR=value or time is checked, not the assignment or time
+        "A=1 rm build",
+        "time rm build",
+        "time -p rm build",
         # Multi-word patterns match whole words only
         "git statusx",
     ],
@@ -508,6 +512,12 @@ def test_permissions_disabled_never_asks(tmp_path):
         "ls >| f",
         "echo hi>f",
         "sh -c 'ls' > f",
+        # An assignment can change what the command runs
+        "A=1 pytest",
+        "PATH=./bin ls",
+        "cd src && A=1 python x.py",
+        # time doesn't hide what follows it
+        "time ls > f",
         # awk can run commands and write files
         "awk 'BEGIN{system(\"rm x\")}'",
         "awk '{print > \"out\"}' f",
@@ -543,6 +553,8 @@ def test_side_effects_always_ask(cmd, tmp_path, monkeypatch):
         "find . -name '*.py'",
         "find . -exec grep -l x {} +",
         "find . -type f | xargs grep x",
+        "time pytest -q",
+        "grep A=1 f",
     ],
 )
 def test_read_only_forms_still_auto_approved(cmd, tmp_path, monkeypatch):
@@ -559,3 +571,11 @@ def test_find_parts_cover_every_exec():
     assert _patterns("find . -exec grep -q x {} \\; -exec rm {} \\;") == ["grep -q", "rm"]
     assert _patterns("find . -name '*.tmp' -delete") == ["find"]
     assert _patterns("find . -delete -exec ls {} +") == ["find", "ls"]
+
+
+def test_assignments_and_time_are_skipped_for_the_pattern():
+    """The pattern is the command after VAR=value or time, not "a=1" or "time"."""
+    assert _patterns("A=1 pytest") == ["pytest"]
+    assert _patterns("PYTHONPATH=src B=2 pytest -q") == ["pytest"]
+    assert _patterns("time -p pytest") == ["pytest"]
+    assert _patterns("cd src && A=1 python x.py") == ["python@src"]
