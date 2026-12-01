@@ -389,6 +389,9 @@ def _ask(manager, cmd):
         # Wrappers are unwrapped and checked
         'sh -c "ls; rm x"',
         "eval rm x",
+        # Every command find runs is checked, not just the first
+        "find . -exec grep -q x {} \\; -exec rm {} \\;",
+        "find . -ok rm {} \\;",
         # Multi-word patterns match whole words only
         "git statusx",
     ],
@@ -406,7 +409,7 @@ def test_chained_commands_need_approval(cmd, tmp_path):
         "git status --short && git diff",
         "cd src && ls -la | grep test",
         "python -m pytest 2>&1 | tail -3",
-        "pytest -q &> out.txt",
+        "pytest -q 2>/dev/null",
         'grep "a; rm -rf x" f.txt',  # separators inside quotes don't split (POSIX)
         'bash -c "grep x f"',
     ],
@@ -487,3 +490,72 @@ def test_permissions_disabled_never_asks(tmp_path):
     manager.enabled = False
     assert _ask(manager, "rm build; git push")
     assert manager.prompts == []
+
+
+# ---------------------------------------------------------------------------
+# Side effects an approved command name can't vouch for: always ask
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # Redirects that write a file
+        "ls > ~/.bashrc",
+        "ls >> notes.txt",
+        "grep x f 2> err.log",
+        "pytest -q &> out.txt",
+        "ls >| f",
+        "echo hi>f",
+        "sh -c 'ls' > f",
+        # awk can run commands and write files
+        "awk 'BEGIN{system(\"rm x\")}'",
+        "awk '{print > \"out\"}' f",
+        "awk '{print | \"sh\"}' f",
+        "awk '\"date\" | getline d'",
+        "awk -f prog.awk f",
+        # find can delete and write files
+        "find . -name '*.tmp' -delete",
+        "find . -fprint out.txt",
+    ],
+)
+def test_side_effects_always_ask(cmd, tmp_path, monkeypatch):
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+    manager = _manager(tmp_path, answer="2")
+    _ask(manager, cmd)
+    _ask(manager, cmd)
+    # Asked both times: "don't ask again" can't cover these
+    assert len(manager.prompts) == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "grep x f 2>/dev/null",
+        "ls >/dev/null 2>&1",
+        "python -m pytest 2>&1 | tail -3",
+        "grep '>' f",
+        'grep "a > b" f',
+        "awk '{print $1}' f",
+        "awk -F: '{print $1}' /etc/passwd",
+        "find . -name '*.py'",
+        "find . -exec grep -l x {} +",
+        "find . -type f | xargs grep x",
+    ],
+)
+def test_read_only_forms_still_auto_approved(cmd, tmp_path, monkeypatch):
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+    manager = _manager(tmp_path)
+    assert _ask(manager, cmd)
+    assert manager.prompts == []
+
+
+def test_find_parts_cover_every_exec():
+    """Every -exec is its own part; find itself is checked when it deletes or writes."""
+    assert _patterns("find . -exec grep -q x {} \\; -exec rm {} \\;") == ["grep -q", "rm"]
+    assert _patterns("find . -name '*.tmp' -delete") == ["find"]
+    assert _patterns("find . -delete -exec ls {} +") == ["find", "ls"]
