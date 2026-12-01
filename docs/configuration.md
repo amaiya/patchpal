@@ -185,6 +185,9 @@ export PATCHPAL_ENABLE_BACKUPS=true          # Auto-backup files before modifica
 export PATCHPAL_STREAM_OUTPUT=false          # Disable streaming progress indicator (default: true - enabled)
                                               # When enabled, shows animated spinner + token counter during LLM API calls
                                               # Helps detect when LLM is hanging vs. actively generating
+export PATCHPAL_SHOW_REASONING=true          # Print reasoning (thinking) text live, in dim text (default: false)
+                                              # For reasoning models (gpt-oss, Qwen3, LFM, etc.); requires streaming.
+                                              # Display only - PATCHPAL_CAPTURE_REASONING controls pass-back
 
 # Resource Limits
 export PATCHPAL_MAX_OPERATIONS=10000         # Max operations per session (default: 10000)

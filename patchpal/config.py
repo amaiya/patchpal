@@ -387,6 +387,17 @@ class Config:
         """
         return _get_env_bool("PATCHPAL_CAPTURE_REASONING", "true")
 
+    @property
+    def SHOW_REASONING(self) -> bool:
+        """Print reasoning (thinking) text live, in dim text, as it streams (default: false).
+
+        Applies to reasoning models that stream reasoning_content/reasoning/reasoning_text
+        (e.g., gpt-oss, Qwen3, LFM via Ollama, vLLM, or llama.cpp). Requires streaming
+        (PATCHPAL_STREAM_OUTPUT=true, the default). Display only: whether reasoning is
+        passed back to the model is controlled by PATCHPAL_CAPTURE_REASONING.
+        """
+        return _get_env_bool("PATCHPAL_SHOW_REASONING", "false")
+
     # ============================================================================
     # Special Modes
     # ============================================================================

@@ -95,6 +95,7 @@ The gpt-oss models (20B and 120B) are reasoning models that use chain-of-thought
 1. **Use the OpenAI tool call parser** - Required for proper function calling
 2. **Use Unsloth template** (if using llama.cpp) - Contains fixes for proper reasoning handling
 3. **Reasoning content is automatic** - PatchPal captures `reasoning_content` from responses and passes it back in subsequent turns (enabled by default, disable with `PATCHPAL_CAPTURE_REASONING=false` if needed)
+4. **Viewing reasoning (optional)** - Set `PATCHPAL_SHOW_REASONING=true` to print the reasoning live, in dim text, as it streams
 
 **Example with vLLM:**
 ```bash
@@ -355,6 +356,15 @@ This creates a new model variant called `qwen-agent` with your custom configurat
 # Set PatchPal's context limit to match
 export PATCHPAL_CONTEXT_LIMIT=32768
 patchpal --model ollama_chat/qwen-agent
+```
+
+**Viewing the Reasoning (Optional):**
+
+PatchPal doesn't print reasoning by default; the spinner just shows "Generating..." with a token count. To watch it live in dim text, as the Ollama CLI does:
+
+```bash
+export PATCHPAL_SHOW_REASONING=true
+patchpal --model ollama_chat/qwen3.5:4b
 ```
 
 **Common Issues Without Proper Configuration:**

@@ -61,6 +61,23 @@ class StreamRenderer:
         self._first_token_time: Optional[float] = None
         self._spinner_index = 0
         self._last_output = ""
+        # While paused (e.g., reasoning text is being printed), the spinner doesn't draw.
+        # The lock keeps the spinner thread from writing in the middle of other output.
+        self._paused = False
+        self._lock = threading.Lock()
+
+    def pause(self):
+        """Stop drawing the spinner and clear its line, so other text can be printed."""
+        with self._lock:
+            if not self._paused:
+                self._paused = True
+                self._clear_line()
+                self._last_output = ""
+
+    def resume(self):
+        """Resume drawing the spinner after pause()."""
+        with self._lock:
+            self._paused = False
 
     def start(self):
         """Start the streaming renderer."""
@@ -148,11 +165,14 @@ class StreamRenderer:
 
         message = " ".join(parts)
 
-        # Only update if changed (reduces flicker)
-        if message != self._last_output:
-            self._clear_line()
-            print(message, end="", flush=True)
-            self._last_output = message
+        # Only update if changed (reduces flicker); never draw over paused output
+        with self._lock:
+            if self._paused:
+                return
+            if message != self._last_output:
+                self._clear_line()
+                print(message, end="", flush=True)
+                self._last_output = message
 
     def _clear_line(self):
         """Clear the current line."""
@@ -160,7 +180,9 @@ class StreamRenderer:
         print("\r\033[K", end="", flush=True)
 
 
-def stream_completion(completion_call, show_progress: bool = True):
+def stream_completion(
+    completion_call, show_progress: bool = True, show_reasoning: Optional[bool] = None
+):
     """
     Wrapper to add streaming progress indicator to any LiteLLM completion call.
 
@@ -170,6 +192,8 @@ def stream_completion(completion_call, show_progress: bool = True):
     Args:
         completion_call: Callable that makes the litellm.completion() call
         show_progress: Whether to show progress indicator
+        show_reasoning: Print reasoning text live (dim) as it streams. Defaults to
+            PATCHPAL_SHOW_REASONING (config.SHOW_REASONING, default false).
 
     Returns:
         The completion response (same format as litellm.completion)
@@ -187,6 +211,11 @@ def stream_completion(completion_call, show_progress: bool = True):
     if not show_progress:
         # No progress indicator - just call directly
         return completion_call(stream=False)
+
+    if show_reasoning is None:
+        from patchpal.config import config
+
+        show_reasoning = config.SHOW_REASONING
 
     try:
         # Try streaming mode
@@ -218,6 +247,17 @@ def stream_completion(completion_call, show_progress: bool = True):
         max_cache_read_tokens = 0
 
         token_count = 0
+
+        # Live reasoning display (show_reasoning): True while reasoning text is being printed
+        reasoning_open = False
+
+        def end_reasoning():
+            """Finish the reasoning block with a newline and bring the spinner back."""
+            nonlocal reasoning_open
+            if reasoning_open:
+                print("\033[0m\n", end="", flush=True)
+                reasoning_open = False
+                renderer.resume()
 
         try:
             for chunk in stream:
@@ -263,7 +303,21 @@ def stream_completion(completion_call, show_progress: bool = True):
                     if isinstance(value, str) and value:
                         accumulated_reasoning += value
                         reasoning_field_name = field
+                        if show_reasoning:
+                            shown = value
+                            if not reasoning_open:
+                                renderer.pause()
+                                print("\033[2m💭 ", end="", flush=True)
+                                reasoning_open = True
+                                shown = shown.lstrip("\n")  # don't start with a blank line
+                            print(f"\033[2m{shown}", end="", flush=True)
                         break
+
+                # Answer text or a tool call ends the reasoning block
+                if reasoning_open and (
+                    getattr(delta, "content", None) or getattr(delta, "tool_calls", None)
+                ):
+                    end_reasoning()
 
                 # Accumulate tool calls
                 if hasattr(delta, "tool_calls") and delta.tool_calls:
@@ -310,6 +364,9 @@ def stream_completion(completion_call, show_progress: bool = True):
                     response_model = chunk.model
 
         finally:
+            # Close an open reasoning block first: stop() clears the current line, which
+            # would otherwise erase the last partial line of reasoning
+            end_reasoning()
             renderer.stop()
 
         # Normalize model name for cost calculation (import from agent.py)

@@ -371,3 +371,96 @@ def test_stream_tool_calls_ollama_style_parallel_calls_not_merged():
         ("uuid-2", "read_file", '{"path": "docs/README.md"}'),
         ("uuid-3", "read_file", '{"path": "docs/configuration.md"}'),
     ]
+
+
+def _stream_output(chunks, show_reasoning, capsys):
+    """Stream chunks with show_reasoning and return (message, captured stdout)."""
+
+    def completion_call(stream):
+        assert stream, "fell back to non-streaming"
+        return iter(chunks)
+
+    response = stream_completion(completion_call, show_progress=True, show_reasoning=show_reasoning)
+    return response.choices[0].message, capsys.readouterr().out
+
+
+def test_show_reasoning_prints_reasoning_live(capsys):
+    """With show_reasoning, reasoning text is printed (and still captured in full)."""
+    message, out = _stream_output(
+        [
+            _reasoning_chunk(reasoning_content="\nI should "),
+            _reasoning_chunk(reasoning_content="read the file."),
+            _reasoning_chunk(content="Reading it now."),
+        ],
+        show_reasoning=True,
+        capsys=capsys,
+    )
+    assert "💭" in out
+    assert "I should " in out and "read the file." in out
+    # The captured reasoning is unchanged (the leading newline is trimmed only on screen)
+    assert message.reasoning_content == "\nI should read the file."
+    assert message.content == "Reading it now."
+
+
+def test_show_reasoning_ends_block_before_tool_call(capsys):
+    """A tool call after reasoning ends the reasoning block with a newline."""
+    message, out = _stream_output(
+        [
+            _reasoning_chunk(reasoning_content="Need to list files."),
+            _chunk([_tc(0, "call_1", "run_shell", '{"cmd": "ls"}')]),
+        ],
+        show_reasoning=True,
+        capsys=capsys,
+    )
+    assert "Need to list files.\033[0m\n" in out
+    assert message.tool_calls[0].function.name == "run_shell"
+
+
+def test_show_reasoning_ends_block_when_stream_ends(capsys):
+    """Reasoning-only responses still end with a newline so the spinner can't erase it."""
+    _, out = _stream_output(
+        [_reasoning_chunk(reasoning_content="thinking only")],
+        show_reasoning=True,
+        capsys=capsys,
+    )
+    assert "thinking only\033[0m\n" in out
+
+
+def test_show_reasoning_off_prints_nothing(capsys):
+    """By default (show_reasoning=False), reasoning text isn't printed."""
+    message, out = _stream_output(
+        [_reasoning_chunk(reasoning_content="secret thoughts"), _reasoning_chunk(content="Hi")],
+        show_reasoning=False,
+        capsys=capsys,
+    )
+    assert "secret thoughts" not in out
+    assert message.reasoning_content == "secret thoughts"
+
+
+def test_show_reasoning_defaults_to_env(monkeypatch, capsys):
+    """show_reasoning=None follows PATCHPAL_SHOW_REASONING."""
+    monkeypatch.setenv("PATCHPAL_SHOW_REASONING", "true")
+    _, out = _stream_output(
+        [_reasoning_chunk(reasoning_content="visible")], show_reasoning=None, capsys=capsys
+    )
+    assert "visible" in out
+
+    monkeypatch.setenv("PATCHPAL_SHOW_REASONING", "false")
+    _, out = _stream_output(
+        [_reasoning_chunk(reasoning_content="hidden")], show_reasoning=None, capsys=capsys
+    )
+    assert "hidden" not in out
+
+
+def test_renderer_does_not_draw_while_paused(capsys):
+    """While paused, the spinner thread doesn't draw over other output."""
+    from patchpal.cli.streaming import StreamRenderer
+
+    renderer = StreamRenderer()
+    renderer.pause()
+    capsys.readouterr()
+    renderer._render()
+    assert "Generating" not in capsys.readouterr().out
+    renderer.resume()
+    renderer._render()
+    assert "Generating" in capsys.readouterr().out
