@@ -3,14 +3,14 @@
 
 The agent operates with a security model inspired by Claude Code:
 
-- **Permission system**: User approval required for all shell commands and file modifications (can be customized)
+- **Permission system**: User approval required for shell commands (except harmless read-only commands like `ls` and `grep`) and file modifications (can be customized)
 - **Write boundary enforcement**: Write operations restricted to repository (matches Claude Code)
     - Read operations allowed anywhere (system files, libraries, debugging, automation)
     - Write operations outside repository require explicit permission
 - **Privilege escalation blocking**: Platform-aware blocking of privilege escalation commands
     - Unix/Linux/macOS: `sudo`, `su`
     - Windows: `runas`, `psexec`
-- **Dangerous pattern detection**: Blocks patterns like `> /dev/`, `rm -rf /`, `| dd`, `--force`
+- **Dangerous pattern detection**: Blocks patterns like `> /dev/sda`, `rm -rf /`, `| dd`
 - **Timeout protection**: Shell commands timeout after 30 seconds
 
 ### Sandboxed Environment (patchpal-sandbox)
@@ -51,7 +51,7 @@ PatchPal includes comprehensive security protections enabled by default:
 - **Critical file warnings**: Warns when modifying infrastructure files (package.json, Dockerfile, etc.)
 - **Read-only mode**: Optional mode that prevents all modifications
 - **Command timeout**: 30-second timeout on shell commands
-- **Pattern-based blocking**: Blocks dangerous command patterns (`> /dev/`, `--force`, etc.)
+- **Pattern-based blocking**: Blocks dangerous command patterns (`> /dev/sda`, `rm -rf /`, etc.)
 - **Write boundary protection**: Requires permission for write operations
 
 **Operational Safety:**
@@ -80,7 +80,7 @@ Run Shell
 
 Do you want to proceed?
   1. Yes
-  2. Yes, and don't ask again this session for 'pytest'
+  2. Yes, and don't ask again this session for 'pytest' commands in /path/to/repo
   3. No, and tell me what to do differently
 
 Choice [1-3]:

@@ -70,7 +70,7 @@ Execute shell commands in the repository.
 - **Example**: `run_shell("npm install lodash")`
 - Commands execute from repository root automatically (no need for `cd`)
 - **80+ harmless commands auto-granted** (no permission prompts):
-  - File operations: `wc`, `stat`, `find`, `ls`, `cat`, `head`, `tail`
+  - File operations: `wc`, `stat`, `find`, `ls`, `head`, `tail`
   - Search: `grep`, `awk`
   - Git (read-only): `git status`, `git diff`, `git log`
   - Test runners: `pytest`, `jest`, `mocha`, `go test`, `cargo test`, `mvn test`, `dotnet test`, etc.
@@ -579,7 +579,7 @@ This reduces tool count to 5 (or 7 with web tools) for local models with tool co
 - System information commands
 
 ### Write Operations (Require Permission)
-- Editing/patching files outside repository
+- Editing/patching files
 - Dangerous shell commands
 - Web access (to prevent info leakage)
 - Installation commands (pip, npm, etc.)
