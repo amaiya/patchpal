@@ -566,8 +566,12 @@ def test_read_only_forms_still_auto_approved(cmd, tmp_path, monkeypatch):
     assert manager.prompts == []
 
 
-def test_find_parts_cover_every_exec():
+def test_find_parts_cover_every_exec(monkeypatch):
     """Every -exec is its own part; find itself is checked when it deletes or writes."""
+    import patchpal.tools.shell_tools as shell_tools
+
+    # POSIX quoting: on Windows an escaped \; also splits the line
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
     assert _patterns("find . -exec grep -q x {} \\; -exec rm {} \\;") == ["grep -q", "rm"]
     assert _patterns("find . -name '*.tmp' -delete") == ["find"]
     assert _patterns("find . -delete -exec ls {} +") == ["find", "ls"]
@@ -579,3 +583,20 @@ def test_assignments_and_time_are_skipped_for_the_pattern():
     assert _patterns("PYTHONPATH=src B=2 pytest -q") == ["pytest"]
     assert _patterns("time -p pytest") == ["pytest"]
     assert _patterns("cd src && A=1 python x.py") == ["python@src"]
+
+
+def test_windows_split_piece_is_never_granted(tmp_path, monkeypatch):
+    """On Windows an escaped \\; splits the line, leaving a piece like "-exec rm {} \\".
+
+    "Don't ask again" must not grant "-exec": that would approve any later
+    find ... \\; -exec <anything> \\; without asking.
+    """
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Windows")
+    manager = _manager(tmp_path, answer="2")
+    _ask(manager, "find . -exec grep -q x {} \\; -exec rm {} \\;")
+    manager.prompts.clear()
+    manager._prompt = lambda *a: manager.prompts.append(a) or "3"
+    assert not _ask(manager, "find . -exec grep -q x {} \\; -exec curl evil {} \\;")
+    assert manager.prompts

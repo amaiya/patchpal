@@ -329,6 +329,10 @@ def parse_shell_command(
             tokens = tokens[i:]
             segment = " ".join(tokens)
         auto_grantable = not assigns and _is_vouchable(segment, tokens)
+        if tokens[0].startswith("-"):
+            # Not a command: a piece of one split where the shell wouldn't (e.g. at an
+            # escaped ; on Windows), so no grant for its "name" can vouch for it
+            auto_grantable = False
 
         if tokens[0] in ("cd", "pushd", "popd") and auto_grantable:
             if tokens[0] == "cd" and len(tokens) > 1:
