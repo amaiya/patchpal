@@ -163,6 +163,18 @@ export OPENAI_API_KEY=token-abc123
 patchpal --model openai/openai/gpt-oss-120b   # "openai/" prefix + the model name vLLM serves
 ```
 
+Or with a local PolyStrata server:
+
+```bash
+export OPENAI_API_BASE=http://127.0.0.1:8080/v1
+export OPENAI_API_KEY=dummy                 # placeholder; any non-empty value
+export PATCHPAL_CONTEXT_LIMIT=32768         # match the server's context window (64K or less enables TinyAgent)
+patchpal --model openai/inkling-2-mini
+
+# Or as a one-off command (variables apply only to this run):
+OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=dummy PATCHPAL_CONTEXT_LIMIT=32768 patchpal --model openai/inkling-2-mini
+```
+
 **Notes:**
 
 - **`openai/` vs `hosted_vllm/`:** Both work with vLLM. `hosted_vllm/` uses `HOSTED_VLLM_API_BASE` (no `/v1` suffix, as in the examples above); `openai/` uses `OPENAI_API_BASE` (with `/v1`) and works with any OpenAI-compatible server.
