@@ -462,7 +462,7 @@ def test_run_shell_prompts_for_chained_command(tmp_path, monkeypatch):
         return "3"  # deny
 
     monkeypatch.setattr("builtins.input", fake_input)
-    result = shell_tools.run_shell("git status; echo SHOULD_NOT_RUN")
+    result = shell_tools.run_shell("git status; python -c \"print('SHOULD_NOT_RUN')\"")
     assert result == "Operation cancelled by user."
     assert prompts, "expected a permission prompt"
 
@@ -600,3 +600,222 @@ def test_windows_split_piece_is_never_granted(tmp_path, monkeypatch):
     manager._prompt = lambda *a: manager.prompts.append(a) or "3"
     assert not _ask(manager, "find . -exec grep -q x {} \\; -exec curl evil {} \\;")
     assert manager.prompts
+
+
+# ---------------------------------------------------------------------------
+# Heredocs, comments and shell keywords
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def posix(monkeypatch):
+    """Parse as on Linux/macOS (heredocs and comments are POSIX shell syntax)."""
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+
+
+HEREDOC_SCRIPT = (
+    "cd /tmp && python - <<'EOF' 2>&1 | grep -v andas\n"
+    "from x import y\n"
+    "events = [\n"
+    ' {"a": 1},\n'
+    "]\n"
+    "if True:\n"
+    "    print(y)\n"
+    "EOF"
+)
+
+
+def test_heredoc_body_is_input_not_commands(posix):
+    """Regression: each line of a heredoc was treated as a shell command, so the
+    prompt listed Python code ("from", "events = [") and offered to grant it."""
+    assert _patterns(HEREDOC_SCRIPT) == ["python@/tmp", "grep@/tmp"]
+
+
+@pytest.mark.parametrize(
+    "cmd, expected",
+    [
+        ("cat <<EOF\nrm x\nEOF\nls", ["cat", "ls"]),
+        ('cat <<"EOF"\nrm x\nEOF', ["cat"]),
+        ("cat <<\\EOF\nrm x\nEOF", ["cat"]),
+        ("cat << EOF\nrm x\nEOF", ["cat"]),
+        ("cat <<-EOF\n\trm x\n\tEOF\nls", ["cat", "ls"]),  # <<- strips leading tabs
+        ("cat <<A <<B\nrm x\nA\nrm y\nB\nls", ["cat", "ls"]),  # two heredocs, in order
+        ("cat <<EOF | grep x\nrm y\nEOF", ["cat", "grep"]),
+        ("cat <<'END OF'\nrm x\nEND OF", ["cat"]),
+    ],
+)
+def test_heredoc_forms(posix, cmd, expected):
+    assert _patterns(cmd) == expected
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "bash <<'EOF'\nrm -rf build\nEOF",
+        "sh <<EOF\nrm -rf build\nEOF",
+        "cat <<'EOF' | sh\nrm -rf build\nEOF",
+        "env bash <<'EOF'\nrm -rf build\nEOF",
+    ],
+)
+def test_heredoc_read_by_a_shell_is_checked(posix, cmd):
+    """A shell runs its heredoc as commands, so those commands are checked."""
+    assert "rm" in _patterns(cmd)
+
+
+def test_unquoted_heredoc_substitution_is_asked_every_time(posix, tmp_path):
+    """With an unquoted delimiter the shell runs $(...) in the body: never auto-approved.
+    With a quoted delimiter the body is plain text."""
+    from patchpal.tools.shell_tools import parse_shell_command
+
+    [part] = parse_shell_command("cat <<EOF\n$(rm -rf build)\nEOF")
+    assert not part.auto_grantable
+    [part] = parse_shell_command("cat <<'EOF'\n$(rm -rf build)\nEOF")
+    assert part.auto_grantable
+
+    manager = _manager(tmp_path, answer="1")
+    assert _ask(manager, "cat <<EOF\n`rm -rf build`\nEOF")
+    assert manager.prompts and manager.prompts[0][1] is None  # no "don't ask again"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # Not terminated: heredocs are ignored, so every line is checked
+        "cat <<EOF\nrm -rf build",
+        # << inside arithmetic or a substitution isn't a heredoc
+        "echo $((1 << 2))\nrm -rf build\n2",
+        "echo $((1<<2))\nrm -rf build\n2",
+        "echo $(cat <<EOF\nx\nEOF\n)\nrm -rf build",
+        # << in a comment isn't a heredoc
+        "ls # <<EOF\nrm -rf build\nEOF",
+        # A here-string isn't a heredoc
+        "cat <<< EOF\nrm -rf build\nEOF",
+    ],
+)
+def test_not_a_heredoc_never_hides_commands(posix, cmd):
+    assert "rm" in _patterns(cmd)
+
+
+def test_quotes_in_comments_dont_hide_commands(posix, tmp_path):
+    """Regression: an apostrophe in a comment opened a "quote" that ran to the next
+    apostrophe, hiding the commands in between. Here rm ran without asking, since ls
+    is approved by default."""
+    cmd = "ls # it's a note\nrm -rf build\n# that's all"
+    assert _patterns(cmd) == ["ls", "rm"]
+
+    manager = _manager(tmp_path)
+    assert not _ask(manager, cmd)
+    assert len(manager.prompts) == 1
+
+
+def test_comments_are_ignored(posix):
+    assert _patterns("ls # list; rm x") == ["ls"]
+    assert _patterns("# only a comment") == []
+    # # inside a word isn't a comment
+    assert _patterns("echo a#b; rm x") == ["echo", "rm"]
+    assert _patterns('echo "# not a comment"; rm x') == ["echo", "rm"]
+
+
+def test_windows_still_splits_every_line(monkeypatch):
+    """cmd.exe has no heredocs or # comments: every line is still checked on Windows."""
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Windows")
+    assert "rm" in _patterns("cat <<EOF\nrm -rf build\nEOF")
+
+
+@pytest.mark.parametrize(
+    "cmd, expected",
+    [
+        ("if rm -rf build; then echo ok; fi", ["rm", "echo"]),
+        (
+            "if grep -q x f; then echo y; elif ls; then pwd; else wc f; fi",
+            ["grep", "echo", "ls", "pwd", "wc"],
+        ),
+        ("for f in *.log; do rm $f; done", ["rm"]),
+        ("for f do rm $f; done", ["rm"]),
+        ("while read line; do echo $line; done < f", ["read", "echo"]),
+        ("until false; do sleep 1; done", ["false", "sleep"]),
+        ("! grep -q x f && echo missing", ["grep", "echo"]),
+        ("{ ls; rm x; }", ["ls", "rm"]),
+        ("f() { rm -rf x; }; f", ["rm", "f"]),
+        ("function f { rm -rf x; }", ["rm"]),
+        ("case $x in *.py) rm x ;; esac", ["*.py)"]),
+    ],
+)
+def test_shell_keywords_are_skipped_for_the_pattern(posix, cmd, expected):
+    """The command after if/then/do/!/{ is checked; fi, done and for headers aren't commands."""
+    assert _patterns(cmd) == expected
+
+
+def test_keywords_are_never_granted(posix, tmp_path):
+    """Regression: "don't ask again" granted "if", "then" and "fi" as commands, after
+    which "if rm -rf build; then ...; fi" ran without asking about rm."""
+    manager = _manager(tmp_path, answer="2")
+    assert _ask(manager, "if git diff --quiet; then python build.py; fi")
+    _, session_option = manager.prompts[0]
+    assert "'python'" in session_option
+    assert "'if'" not in session_option and "'then'" not in session_option
+    assert "'fi'" not in session_option
+
+    manager.prompts.clear()
+    assert _ask(manager, "if git status; then python build.py --clean; fi")
+    assert manager.prompts == []  # python was granted (git is approved by default)
+    manager._prompt = lambda *a: manager.prompts.append(a) or "3"
+    assert not _ask(manager, "if rm -rf build; then python build.py; fi")
+    assert len(manager.prompts) == 1
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "for f in $(rm -rf build); do echo $f; done",  # the header runs a substitution
+        "for f in *.txt; do echo $f; done > out.txt",  # the loop's output goes to a file
+        "case $x in *.py) rm x ;; esac",  # a case pattern isn't a command name
+        "2>/dev/null rm -rf build",  # a redirect before the command
+        "((rm -rf build) )",  # nested subshells
+    ],
+)
+def test_block_side_effects_are_asked_every_time(posix, tmp_path, cmd):
+    manager = _manager(tmp_path, answer="2")
+    for _ in range(2):
+        _ask(manager, cmd)
+    assert len(manager.prompts) == 2, "a grant from the first prompt approved the second"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["(cd /tmp && rm x)", "if [ -d x ]; then cd x; fi; rm y"],
+)
+def test_conditional_cd_makes_later_directories_unknown(posix, cmd):
+    """A cd in a subshell or block may not apply to the commands after it, so no
+    grant for a directory can vouch for them."""
+    from patchpal.tools.shell_tools import parse_shell_command
+
+    rm = [p for p in parse_shell_command(cmd) if p.name == "rm"]
+    assert rm and not rm[0].auto_grantable
+    # A plain cd still sets the directory as before
+    assert _patterns("cd /tmp && rm x") == ["rm@/tmp"]
+
+
+def test_prompt_lists_only_real_commands(posix, tmp_path):
+    """The prompt for a heredoc lists python and grep, not lines of the script."""
+    manager = _manager(tmp_path, answer="2")
+    assert _ask(manager, HEREDOC_SCRIPT)
+    description, session_option = manager.prompts[0]
+    assert "Needs approval: python - <<'EOF' 2>&1" in description
+    assert "events" not in session_option and "'from'" not in session_option
+    assert "'python'" in session_option
+
+
+def test_prompt_list_is_capped_and_shortened(tmp_path):
+    long_arg = "x" * 200
+    cmd = "; ".join([f"cmd{i} {long_arg}" for i in range(10)])
+    manager = _manager(tmp_path)
+    _ask(manager, cmd)
+    description, _ = manager.prompts[0]
+    needs = description.split("Needs approval: ", 1)[1]
+    assert needs.endswith("and 4 more")
+    assert all(len(item) <= 60 for item in needs.split(", ")[:-1])

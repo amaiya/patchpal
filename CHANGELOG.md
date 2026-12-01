@@ -11,7 +11,7 @@ Most recent releases are shown at the top. Each release shows:
 ### new:
 
 ### changed:
-- N/A
+- `echo` and `printf` are now approved by default in `run_shell` (a redirect to a file or a `$(...)` still asks).
 
 ### fixed:
 - Fixed `run_shell` running chained commands without permission when the line started with an auto-approved command (e.g., `python -m pytest ...; git commit ...`): every command in a chain, pipeline, or `sh -c`/`eval` wrapper must now be approved.
@@ -19,6 +19,7 @@ Most recent releases are shown at the top. Each release shows:
 - Fixed `run_shell` checking `VAR=value` and `time` instead of the command after them: "don't ask again" for `A=1 pytest` let `A=1 rm build` run, and `time rm build` ran without asking. Commands that set a variable this way now always ask.
 - Fixed reasoning from models like gpt-oss, Qwen3, and LFM being dropped when streaming (the default): only content and tool calls were kept, so `PATCHPAL_CAPTURE_REASONING` had no effect and reasoning was never passed back on later turns. Streamed reasoning (`reasoning_content`, `reasoning`, or `reasoning_text`) is now kept under the provider's field name.
 - Allow showing reasoning steps.  `PATCHPAL_SHOW_REASONING` (`config.SHOW_REASONING`, default `false`) to print reasoning (thinking) text live, in dim text, as it streams from reasoning models (e.g., gpt-oss, Qwen3, LFM via Ollama, vLLM, or llama.cpp). Requires streaming (the default). Display only; passing reasoning back to the model is still controlled by `PATCHPAL_CAPTURE_REASONING`.
+- Fixed `run_shell` approval treating heredoc lines, shell keywords (`if`, `then`, `do`), and `#` comments as commands, which cluttered prompts and could hide commands from approval.
 
 
 

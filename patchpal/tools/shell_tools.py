@@ -69,6 +69,18 @@ _REDIRECT = re.compile(r">+\|?(&?)\s*([^\s<>]*)")
 # A shell variable assignment: VAR=value
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
+# Shell keywords before a command (if rm x; then ...) or closing a block (fi, done):
+# the command after them is checked, and on their own they run nothing
+_SHELL_KEYWORDS = {
+    "if", "then", "elif", "else", "fi", "do", "done", "while", "until",
+    "esac", "!", "{", "}", "(", ")",
+}  # fmt: skip
+# Keywords that end a block: only redirects of the whole block can follow them
+_BLOCK_CLOSERS = {"fi", "done", "esac", "}", ")"}
+
+# A redirect before the command (2>/dev/null rm x, <in cmd)
+_REDIRECT_FIRST = re.compile(r"\d*[<>]")
+
 
 def _unquoted(segment: str) -> str:
     """The segment with quoted and escaped text replaced by "_".
@@ -167,34 +179,68 @@ def _find_parts(
     return parts
 
 
-def _split_shell_segments(cmd: str, honor_quotes: Optional[bool] = None) -> List[str]:
-    """Split a command line into simple commands on &&, ||, ;, &, |, |& and newlines.
+# A heredoc operator: <<WORD, <<-WORD, <<'WORD', <<"WORD" or <<\WORD, ending at a word break
+_HEREDOC_OP = re.compile(
+    r"<<(-?)[ \t]*(\\?[A-Za-z0-9_.-]+|'[^'\n]*'|\"[^\"\n]*\")(?=[\s;&|<>()]|$)"
+)
 
-    Redirections such as 2>&1, >&2 and &> are not separators.
+# Characters after which a word starts (so a # there begins a comment)
+_WORD_BREAKS = " \t\n\r;&|()<>"
 
-    With honor_quotes (the default except on Windows), separators inside quotes don't
-    split and backslash escapes are honoured, as in POSIX shells. On Windows (cmd.exe
-    has different quoting rules), or if the quotes are unbalanced, every separator
-    splits: this may split more than the shell does, but never hides a command.
 
-    Examples:
-        >>> _split_shell_segments("pytest -q 2>&1 | tail -1; git add x && git commit")
-        ['pytest -q 2>&1 ', ' tail -1', ' git add x ', ' git commit']
+class _Segment(NamedTuple):
+    """One simple command of a command line, with the heredocs it reads.
+
+    Attributes:
+        text: The command's text (heredoc bodies are not part of it)
+        heredoc: Bodies of the heredocs it reads, joined by newlines
+        expands: True if a heredoc body runs command substitutions ($(...) or
+            backticks), which the shell does when the delimiter is unquoted
+    """
+
+    text: str
+    heredoc: str = ""
+    expands: bool = False
+
+
+def _split_segments(
+    cmd: str, honor_quotes: Optional[bool] = None, heredocs: bool = True
+) -> List[_Segment]:
+    """Split a command line into simple commands; see _split_shell_segments.
+
+    With honor_quotes, also follows POSIX comments (# to the end of the line, where
+    quotes and separators don't count) and, with heredocs, heredocs: the body is input
+    to the command, not commands, so it isn't split. A heredoc is only recognized
+    outside (...), $[...], ${...} and backticks, where << can mean something else;
+    if one isn't terminated, heredocs are ignored and every line splits. Both
+    fallbacks may split more than the shell does, but never hide a command.
     """
     if honor_quotes is None:
         honor_quotes = platform.system() != "Windows"
+    heredocs = heredocs and honor_quotes
 
-    segments: List[str] = []
+    texts: List[str] = []
+    bodies: List[str] = []
+    expands: List[bool] = []
     buf: List[str] = []
     quote: Optional[str] = None
+    comment = False
+    word_start = True
+    nesting: List[str] = []  # closers expected for (, $[, ${ and backticks
+    pending: list = []  # heredocs on the current line: (delimiter, strip_tabs, quoted, segment)
     i, n = 0, len(cmd)
 
     def end_segment():
-        segments.append("".join(buf))
+        texts.append("".join(buf))
+        bodies.append("")
+        expands.append(False)
         buf.clear()
 
     while i < n:
         ch = cmd[i]
+        if comment and ch != "\n":
+            i += 1  # Comments run to the end of the line and are ignored, quotes and all
+            continue
         if honor_quotes:
             if quote == "'":
                 buf.append(ch)
@@ -205,6 +251,7 @@ def _split_shell_segments(cmd: str, honor_quotes: Optional[bool] = None) -> List
             if ch == "\\" and i + 1 < n:
                 buf.append(cmd[i : i + 2])
                 i += 2
+                word_start = False
                 continue
             if quote == '"':
                 buf.append(ch)
@@ -216,10 +263,66 @@ def _split_shell_segments(cmd: str, honor_quotes: Optional[bool] = None) -> List
                 quote = ch
                 buf.append(ch)
                 i += 1
+                word_start = False
                 continue
+            if ch == "#" and word_start:
+                comment = True
+                i += 1
+                continue
+            if heredocs and ch == "<" and cmd.startswith("<<<", i):
+                buf.append("<<<")  # A here-string, not a heredoc
+                i += 3
+                word_start = False
+                continue
+            if heredocs and ch == "<" and not nesting and cmd.startswith("<<", i):
+                match = _HEREDOC_OP.match(cmd, i)
+                if match:
+                    word = match.group(2)
+                    quoted = word[0] in "'\"\\"
+                    delimiter = word[1:-1] if word[0] in "'\"" else word.lstrip("\\")
+                    pending.append((delimiter, match.group(1) == "-", quoted, len(texts)))
+                    buf.append(match.group(0))
+                    i = match.end()
+                    word_start = False
+                    continue
+            # Track (...), $[...], ${...} and backticks, where << isn't a heredoc
+            if ch == "`":
+                if nesting and nesting[-1] == "`":
+                    nesting.pop()
+                else:
+                    nesting.append("`")
+            elif nesting and ch == nesting[-1]:
+                nesting.pop()
+            elif ch == "(":
+                nesting.append(")")
+            elif ch in "[{" and i > 0 and cmd[i - 1] == "$":
+                nesting.append("]" if ch == "[" else "}")
 
         nxt = cmd[i + 1] if i + 1 < n else ""
-        if ch in (";", "\n", "\r"):
+        if ch == "\n":
+            comment = False
+            end_segment()
+            i += 1
+            # Heredoc bodies start on the next line, one after another
+            for delimiter, strip_tabs, quoted, index in pending:
+                lines: List[str] = []
+                while True:
+                    end = cmd.find("\n", i)
+                    line = cmd[i:] if end == -1 else cmd[i:end]
+                    if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                        i = n if end == -1 else end + 1
+                        break
+                    if end == -1:
+                        # Not terminated: ignore heredocs, so every line is checked
+                        return _split_segments(cmd, honor_quotes, heredocs=False)
+                    lines.append(line)
+                    i = end + 1
+                body = "\n".join(lines)
+                bodies[index] = f"{bodies[index]}\n{body}" if bodies[index] else body
+                if not quoted and any(marker in body for marker in ("$(", "`")):
+                    expands[index] = True
+            pending = []
+        elif ch in (";", "\r"):
             end_segment()
             i += 1
         elif ch == "|":
@@ -236,13 +339,35 @@ def _split_shell_segments(cmd: str, honor_quotes: Optional[bool] = None) -> List
         else:
             buf.append(ch)
             i += 1
+        word_start = ch in _WORD_BREAKS
 
     if quote is not None:
         # Unbalanced quotes: split on every separator instead
-        return _split_shell_segments(cmd, honor_quotes=False)
+        return _split_segments(cmd, honor_quotes=False)
+    if pending:
+        # A heredoc on the last line has no body: ignore heredocs
+        return _split_segments(cmd, honor_quotes, heredocs=False)
 
     end_segment()
-    return segments
+    return [_Segment(t, b, e) for t, b, e in zip(texts, bodies, expands)]
+
+
+def _split_shell_segments(cmd: str, honor_quotes: Optional[bool] = None) -> List[str]:
+    """Split a command line into simple commands on &&, ||, ;, &, |, |& and newlines.
+
+    Redirections such as 2>&1, >&2 and &> are not separators.
+
+    With honor_quotes (the default except on Windows), separators inside quotes don't
+    split and backslash escapes are honoured, as in POSIX shells; # comments and
+    heredoc bodies aren't split either (see _split_segments). On Windows (cmd.exe
+    has different quoting rules), or if the quotes are unbalanced, every separator
+    splits: this may split more than the shell does, but never hides a command.
+
+    Examples:
+        >>> _split_shell_segments("pytest -q 2>&1 | tail -1; git add x && git commit")
+        ['pytest -q 2>&1 ', ' tail -1', ' git add x ', ' git commit']
+    """
+    return [segment.text for segment in _split_segments(cmd, honor_quotes)]
 
 
 def _unwrap_shell_command(segment: str) -> Optional[str]:
@@ -301,26 +426,79 @@ def parse_shell_command(
     """
     parts: List[ShellPart] = []
     working_dir = _working_dir
-    segments = [s.strip() for s in _split_shell_segments(cmd) if s.strip()]
+    segments = [s._replace(text=s.text.strip()) for s in _split_segments(cmd) if s.text.strip()]
+    # A shell (sh, bash, ...) anywhere in the line may run heredoc text as commands
+    # (bash <<EOF, cat <<EOF | sh, env bash <<EOF), so then the bodies are checked too
+    runs_shell = any(
+        token.split("/")[-1].lower() in _SHELL_WRAPPERS
+        for s in segments
+        for token in s.text.split()
+    )
+    # Index of the first part whose directory is unknown, after a cd in a subshell or block
+    uncertain_from: Optional[int] = None
 
-    for segment in segments:
+    for seg in segments:
+        segment = seg.text
         tokens = segment.split()
+        if seg.heredoc and runs_shell:
+            if _depth < 3:
+                parts.extend(parse_shell_command(seg.heredoc, _depth + 1, working_dir))
+            else:
+                parts.append(ShellPart(tokens[0].lower(), segment, working_dir, False))
 
-        # Check the command after leading VAR=value assignments and time. An
-        # assignment can change what the command runs (PATH=./bin ls runs ./bin/ls),
-        # so no grant can vouch for it.
-        assigns = False
+        # Check the command after leading VAR=value assignments, time, and shell
+        # keywords (if, then, do, !, {, ...). An assignment can change what the command
+        # runs (PATH=./bin ls runs ./bin/ls), so no grant can vouch for it.
+        all_tokens = list(tokens)
+        assigns = timed = keywords = False
         i = 0
         while i < len(tokens):
-            if _ASSIGNMENT.match(tokens[i]):
+            token = tokens[i]
+            if _ASSIGNMENT.match(token):
                 assigns = True
-            elif tokens[i] == "time":
+            elif token == "time":
+                timed = True
                 if i + 1 < len(tokens) and tokens[i + 1] == "-p":
                     i += 1
+            elif token in _SHELL_KEYWORDS or (token.endswith("()") and len(token) > 2):
+                keywords = True  # also f() of a function definition f() { ...; }
+                if token in _BLOCK_CLOSERS:
+                    # Only redirects of the whole block can follow (done < f, fi > out),
+                    # checked below with the segment
+                    i = len(tokens)
+                    break
+            elif token == "function":
+                keywords = True
+                i += 1  # and the function's name
+            elif token in ("for", "select"):
+                # for x in a b; do cmd (or for x do cmd): any command comes after "do"
+                keywords = True
+                rest = tokens[i + 1 :]
+                i = i + 2 + rest.index("do") if "do" in rest else len(tokens)
+                continue
+            elif token == "case":
+                # case WORD in: a pattern after it (*.py) rm x) is checked below
+                keywords = True
+                i += 3
+                continue
+            elif token.startswith("(") and not token.startswith("(("):
+                # A subshell: (ls && rm x) -> check ls
+                keywords = True
+                tokens[i] = token.lstrip("(")
+                continue
             else:
                 break
             i += 1
-        if i == len(tokens):
+        # A substitution in the skipped part still runs: for f in $(rm x) do ...
+        prefix_runs = any(m in t for t in all_tokens[:i] for m in _SUBSTITUTION_MARKERS)
+        if i >= len(tokens):
+            if keywords and not assigns and not timed:
+                # Only keywords (then, fi, done, a for header, ...) run nothing unless
+                # they hold a substitution or redirect the block (done > out.txt)
+                if _is_vouchable(segment, all_tokens) and not seg.expands:
+                    continue
+                parts.append(ShellPart(all_tokens[0].lower(), segment, working_dir, False))
+                continue
             # Only assignments (PATH=./bin also applies to the commands after it) or time
             vouchable = not assigns and _is_vouchable(segment, tokens)
             parts.append(ShellPart(tokens[0].lower(), segment, working_dir, vouchable))
@@ -328,14 +506,27 @@ def parse_shell_command(
         if i:
             tokens = tokens[i:]
             segment = " ".join(tokens)
-        auto_grantable = not assigns and _is_vouchable(segment, tokens)
-        if tokens[0].startswith("-"):
-            # Not a command: a piece of one split where the shell wouldn't (e.g. at an
-            # escaped ; on Windows), so no grant for its "name" can vouch for it
+        auto_grantable = (
+            not assigns and not prefix_runs and not seg.expands and _is_vouchable(segment, tokens)
+        )
+        if (
+            tokens[0].startswith(("-", "("))
+            or _REDIRECT_FIRST.match(tokens[0])
+            or tokens[0].endswith(")")
+        ):
+            # Not a command name: a piece of one split where the shell wouldn't (e.g. at
+            # an escaped ; on Windows), a redirect before the command (2>/dev/null rm x),
+            # a case pattern (*.py) rm x), or nested subshells ((rm x) ), so no grant
+            # for its "name" can vouch for it
             auto_grantable = False
 
         if tokens[0] in ("cd", "pushd", "popd") and auto_grantable:
-            if tokens[0] == "cd" and len(tokens) > 1:
+            if keywords:
+                # A cd in a subshell or after if/then/do may not apply to the commands
+                # after it, so their directory is unknown: no grant can vouch for them
+                if uncertain_from is None:
+                    uncertain_from = len(parts)
+            elif tokens[0] == "cd" and len(tokens) > 1:
                 working_dir = tokens[1]
             continue
 
@@ -355,9 +546,13 @@ def parse_shell_command(
         name = _xargs_command(tokens) or tokens[0].lower()
         parts.append(ShellPart(name, segment, working_dir, auto_grantable))
 
-    if not parts and segments:
+    if uncertain_from is not None:
+        parts[uncertain_from:] = [p._replace(auto_grantable=False) for p in parts[uncertain_from:]]
+
+    dir_changes = [s.text for s in segments if s.text.split()[0] in ("cd", "pushd", "popd")]
+    if not parts and dir_changes:
         # Only cd/pushd/popd: the command is the directory change itself
-        parts.append(ShellPart(segments[0].split()[0].lower(), segments[0], working_dir))
+        parts.append(ShellPart(dir_changes[0].split()[0].lower(), dir_changes[0], working_dir))
 
     return parts
 

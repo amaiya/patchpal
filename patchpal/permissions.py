@@ -7,6 +7,16 @@ from typing import Optional
 
 from patchpal.config import config
 
+# The "Needs approval" list in shell prompts: at most this many commands, each shortened
+_MAX_LISTED = 6
+_MAX_COMMAND_CHARS = 60
+
+
+def _shorten(text: str, limit: int = _MAX_COMMAND_CHARS) -> str:
+    """One line of at most limit characters, with "..." if cut."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
 
 class PermissionManager:
     """Manages user permissions for tool execution."""
@@ -104,6 +114,9 @@ class PermissionManager:
             "whereis",
             # Current directory
             "pwd",
+            # Printing text (a redirect to a file or a $(...) is still asked every time)
+            "echo",
+            "printf",
             # Network diagnostic
             "ifconfig",
             # Disk/system info
@@ -563,7 +576,11 @@ class PermissionManager:
             return True
 
         if len(parts) > 1:
-            description += "\n   Needs approval: " + ", ".join(part.command for part in pending)
+            # The full command is shown above, so keep this list short
+            shown = [_shorten(part.command) for part in pending[:_MAX_LISTED]]
+            if len(pending) > _MAX_LISTED:
+                shown.append(f"and {len(pending) - _MAX_LISTED} more")
+            description += "\n   Needs approval: " + ", ".join(shown)
 
         # A command with a substitution ($(...), backticks) is asked for every time
         grantable = [part for part in pending if part.auto_grantable]
