@@ -248,11 +248,11 @@ def _get_patchpal_dir() -> Path:
 
 
 def _ensure_memory_file() -> Path:
-    """Ensure MEMORY.md file exists, creating it from template if needed.
+    """Return the MEMORY.md path to use (the file is not created).
 
     Priority order:
     1. Repo root: MEMORY.md (if it exists, use it)
-    2. PatchPal dir: ~/.patchpal/repos/<repo-name>/MEMORY.md (default location)
+    2. PatchPal dir: ~/.patchpal/repos/<repo-name>/MEMORY.md
 
     This allows users to keep MEMORY.md in the repository (e.g., for version control)
     while maintaining backward compatibility with the home directory location.
@@ -260,22 +260,21 @@ def _ensure_memory_file() -> Path:
     Returns:
         Path to the MEMORY.md file (either repo root or patchpal dir)
     """
-    # Check repo root first (new alternative location)
     repo_memory_path = REPO_ROOT / "MEMORY.md"
     if repo_memory_path.exists():
         return repo_memory_path
 
-    # Fall back to patchpal directory (default location)
-    memory_path = PATCHPAL_DIR / "MEMORY.md"
+    return PATCHPAL_DIR / "MEMORY.md"
 
-    if not memory_path.exists():
-        try:
-            memory_path.write_text(MEMORY_TEMPLATE, encoding="utf-8")
-        except Exception as e:
-            # If we can't create the file, log but don't fail
-            audit_logger.warning(f"Failed to create MEMORY.md: {e}")
 
-    return memory_path
+def _has_user_content(text: str) -> bool:
+    """Return True if text has anything beyond the (possibly present) MEMORY_TEMPLATE.
+
+    Whitespace is ignored, so a template with blank lines added or removed is still empty.
+    """
+    normalized = " ".join(text.split())
+    template = " ".join(MEMORY_TEMPLATE.split())
+    return bool(normalized.replace(template, "", 1).strip())
 
 
 PATCHPAL_DIR = _get_patchpal_dir()
@@ -310,9 +309,6 @@ def get_memory_info() -> dict:
         "location_note": "",
     }
 
-    if not info["exists"]:
-        return info
-
     # Check if in repo
     try:
         MEMORY_FILE.relative_to(REPO_ROOT)
@@ -321,19 +317,13 @@ def get_memory_info() -> dict:
     except ValueError:
         info["location_note"] = f"at {MEMORY_FILE}"
 
-    # Read content
-    try:
-        info["content"] = MEMORY_FILE.read_text(encoding="utf-8")
-
-        # Check for user content after "---" separator
-        if "---" in info["content"]:
-            parts = info["content"].split("---", 1)
-            if len(parts) > 1:
-                user_content = parts[1].strip()
-                if user_content and len(user_content) > 10:
-                    info["has_content"] = True
-    except Exception:
-        pass
+    # Read content (a missing file has no content and falls through to AGENTS.md/CLAUDE.md)
+    if info["exists"]:
+        try:
+            info["content"] = MEMORY_FILE.read_text(encoding="utf-8")
+            info["has_content"] = _has_user_content(info["content"])
+        except Exception:
+            pass
 
     # No MEMORY.md content: fall back to instructions files shared with other agents
     if not info["has_content"]:

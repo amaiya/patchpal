@@ -50,39 +50,21 @@ def test_memory_fallback_to_home(tmp_path):
 
 
 def test_memory_has_content_detection():
-    """Test that user content detection works correctly."""
-    # Test the content detection logic directly
-    memory_content = "# Project Memory\n\n---\n\nActual user content here"
+    """Text beyond the template counts as content, with or without a "---" line."""
+    from patchpal.tools.common import MEMORY_TEMPLATE, _has_user_content
 
-    # Check for user content after "---" separator
-    has_content = False
-    if "---" in memory_content:
-        parts = memory_content.split("---", 1)
-        if len(parts) > 1:
-            user_content = parts[1].strip()
-            if user_content and len(user_content) > 10:
-                has_content = True
-
-    assert has_content is True
-    assert "Actual user content here" in memory_content
+    assert _has_user_content(MEMORY_TEMPLATE + "Actual user content here")
+    assert _has_user_content("# Notes\n\nNo separator, still content")
+    assert _has_user_content("short")
 
 
 def test_memory_empty_template_detection():
-    """Test that empty template is detected as no content."""
-    # Test with only template (no content after ---)
-    memory_content = "# Project Memory\n\n---\n\n"
+    """The template alone (or a blank file) is not content."""
+    from patchpal.tools.common import MEMORY_TEMPLATE, _has_user_content
 
-    # Check for user content after "---" separator
-    has_content = False
-    if "---" in memory_content:
-        parts = memory_content.split("---", 1)
-        if len(parts) > 1:
-            user_content = parts[1].strip()
-            if user_content and len(user_content) > 10:
-                has_content = True
-
-    # Should detect as empty (no real user content)
-    assert has_content is False
+    assert not _has_user_content(MEMORY_TEMPLATE)
+    assert not _has_user_content(MEMORY_TEMPLATE + "\n  \n")
+    assert not _has_user_content("")
 
 
 def test_memory_get_info_function(tmp_path, monkeypatch):
@@ -145,6 +127,18 @@ def test_agents_md_fallback_when_memory_empty(tmp_path, monkeypatch):
     assert info["name"] == "AGENTS.md"
     assert info["path"] == repo_root / "AGENTS.md"
     assert "pytest -q" in info["content"]
+
+
+def test_agents_md_fallback_when_memory_missing(tmp_path, monkeypatch):
+    """AGENTS.md is loaded when there's no MEMORY.md file at all."""
+    common, repo_root = _setup_repo(tmp_path, monkeypatch)
+    common.MEMORY_FILE.unlink()
+    (repo_root / "AGENTS.md").write_text("Run tests with pytest -q", encoding="utf-8")
+
+    info = common.get_memory_info()
+
+    assert info["has_content"] is True
+    assert info["name"] == "AGENTS.md"
 
 
 def test_agents_md_preferred_over_claude_md(tmp_path, monkeypatch):

@@ -708,10 +708,9 @@ class PatchPalAgent:
 
             info = get_memory_info()
 
-            if not info["exists"]:
-                return
-
-            # Build the message - include full content if user added info, otherwise just location
+            # Build the message - include full content if user added info, otherwise just
+            # location (a missing file is treated like the empty template; it's created on
+            # first write)
             if info["has_content"]:
                 name = info.get("name", "MEMORY.md")
                 memory_msg = f"""# Project Memory (from {name})

@@ -66,7 +66,7 @@ git add MEMORY.md
 git commit -m "Add project memory"
 ```
 
-**For personal projects**: Either location works fine (`~/.patchpal/repos/<repo-name>/MEMORY.md` is auto-created if needed)
+**For personal projects**: Either location works fine (`~/.patchpal/repos/<repo-name>/MEMORY.md` is created the first time the agent writes to it)
 
 **For sensitive information**: Use home directory (don't commit to git)
 

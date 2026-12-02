@@ -14,10 +14,12 @@ Most recent releases are shown at the top. Each release shows:
 ### changed:
 - Simplified default system prompt
 - `tr` and `cut` are now approved by default in `run_shell` (a redirect to a file still asks).
+- PatchPal no longer creates a template `MEMORY.md` in `~/.patchpal/repos/<repo-name>/` for every folder it runs in; the file is created the first time the agent writes to it.
 
 ### fixed:
 - Fixed `get_repo_map` including gitignored files (e.g., `build/` copies of source). Root-anchored `.gitignore` patterns like `/site` are now also respected by `find`.
 - Fixed Ctrl-C during a later tool call in a batch leaving the remaining calls without results, which made Bedrock/Anthropic reject every later request ("Expected toolResult blocks").
+- Fixed a `MEMORY.md` without a `---` line (e.g., a hand-written file) being ignored as empty. Any text beyond the template is now loaded, including short notes of 10 characters or less.
 
 
 
