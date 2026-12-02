@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 
 from patchpal.tools.code_analysis import LANGUAGE_MAP, code_structure
 from patchpal.tools.common import REPO_ROOT, _operation_limiter, depth_limited_walk
+from patchpal.tools.find_tool import _is_gitignored, _load_gitignore_patterns
 
 
 class RepoMapCache:
@@ -133,6 +134,9 @@ def get_repo_map(
     file_structures: Dict[str, str] = {}
     skipped_count = 0
 
+    # Respect .gitignore (e.g., skip build/, dist/ copies of source files)
+    gitignore_patterns = _load_gitignore_patterns(REPO_ROOT)
+
     # Use depth-limited traversal if max_depth is specified
     if max_depth is not None:
         paths_to_check = depth_limited_walk(REPO_ROOT, max_depth)
@@ -148,6 +152,9 @@ def get_repo_map(
 
         ext = path.suffix.lstrip(".")
         if ext not in supported_extensions:
+            continue
+
+        if _is_gitignored(path, REPO_ROOT, gitignore_patterns):
             continue
 
         # Get relative path

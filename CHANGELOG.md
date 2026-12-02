@@ -15,7 +15,7 @@ Most recent releases are shown at the top. Each release shows:
 - Simplified default system prompt
 
 ### fixed:
-- N/A
+- Fixed `get_repo_map` including gitignored files (e.g., `build/` copies of source). Root-anchored `.gitignore` patterns like `/site` are now also respected by `find`.
 
 
 
