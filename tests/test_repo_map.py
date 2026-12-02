@@ -167,6 +167,8 @@ def test_get_repo_map_respects_gitignore(tmp_path, monkeypatch):
     finally:
         repo_map.clear_repo_map_cache()
 
+    # Paths print with "\" on Windows; normalize so the checks work on every OS
+    result = result.replace("\\", "/")
     assert "pkg/real.py" in result
     assert "pkg/site/nested.py" in result
     assert "build/" not in result
