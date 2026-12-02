@@ -11,7 +11,7 @@ description: "PatchPal is a Python-native AI coding and automation agent for loc
 
 [**PatchPal**](https://github.com/amaiya/patchpal) is a Python-native AI coding agent harness that helps you build software, debug issues, and automate tasks. You can use it interactively through the [terminal UI](usage/interactive.md) (`patchpal`) or headless through the [Python SDK](usage/python-api.md) (`agent.run("task")`). It supports agent skills, tool use, and generating and running Python code, enabling interactive workflows for tasks such as data analysis, visualization, web scraping, API interactions, and research with synthesized findings. It was originally designed for working with private data (e.g., via local models or AWS GovCloud Bedrock) and on resource-constrained machines.
 
-**Batteries-included, or lightweight when you need it.** Out of the box, PatchPal includes [built-in tools](features/tools.md) for file editing, shell commands, code analysis, web search, browser automation, and task planning. It also supports skills, MCP, project memory, and autopilot, and installs as a single Python package. For local or small-context models, [TinyAgent](context-management.md#small-context-windows-tinyagent) automatically slims down to five core tools plus optional web tools, with a compact system prompt, handoff compaction, and selective file reading. On larger windows, `PATCHPAL_MINIMAL_TOOLS=true` gives a similar reduced toolset.
+**Batteries-included, or lightweight when you need it.** Out of the box, PatchPal includes [built-in tools](features/tools.md) for file editing, shell commands, code analysis, web search, browser automation, and task planning. It also supports skills, MCP, and autopilot, and installs as a single Python package. For local or small-context models, [TinyAgent](context-management.md#small-context-windows-tinyagent) automatically slims down to five core tools plus optional web tools, with a compact system prompt, handoff compaction, and selective file reading. On larger windows, `PATCHPAL_MINIMAL_TOOLS=true` gives a similar reduced toolset.
 
 **Key Features**
 
@@ -23,7 +23,6 @@ description: "PatchPal is a Python-native AI coding and automation agent for loc
 - [Browser Automation](features/tools.md#browser-automation-14-tools-optional) for interactive web tasks, form filling, and JavaScript-heavy sites
 - [Skills System](features/skills.md) and [MCP Integration](features/mcp.md)
 - [Autopilot Mode](usage/autopilot.md) using [Ralph Wiggum loops](https://github.com/amaiya/patchpal/tree/main/examples/ralph/)
-- [Project Memory](features/memory.md) automatically loads project context from `MEMORY.md` (repository root or `~/.patchpal/repos/<repo-name>/MEMORY.md`) at startup
 
 ## Quick Start
 
