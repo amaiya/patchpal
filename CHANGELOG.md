@@ -6,15 +6,16 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.0.3 (2026-12-01)
+## 1.0.3 (2026-12-02)
 
 ### new:
-- Project memory falls back to `AGENTS.md`, then `CLAUDE.md`, in the repository root when `MEMORY.md` has no content, so instructions written for other coding agents are picked up automatically.
+- N/A
 
 ### changed:
 - Simplified default system prompt
 - `tr` and `cut` are now approved by default in `run_shell` (a redirect to a file still asks).
 - PatchPal no longer creates a template `MEMORY.md` in `~/.patchpal/repos/<repo-name>/` for every folder it runs in; the file is created the first time the agent writes to it.
+- Project memory falls back to `AGENTS.md`, then `CLAUDE.md`, in the repository root when `MEMORY.md` has no content, so instructions written for other coding agents are picked up automatically.
 
 ### fixed:
 - Fixed `get_repo_map` including gitignored files (e.g., `build/` copies of source). Root-anchored `.gitignore` patterns like `/site` are now also respected by `find`.
