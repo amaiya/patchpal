@@ -13,6 +13,7 @@ Most recent releases are shown at the top. Each release shows:
 
 ### changed:
 - Simplified default system prompt
+- `tr` and `cut` are now approved by default in `run_shell` (a redirect to a file still asks).
 
 ### fixed:
 - Fixed `get_repo_map` including gitignored files (e.g., `build/` copies of source). Root-anchored `.gitignore` patterns like `/site` are now also respected by `find`.

@@ -421,6 +421,9 @@ def test_chained_commands_need_approval(cmd, tmp_path):
         'bash -c "grep x f"',
         "cat README.md",
         "ls -la && cat README.md 2>/dev/null | head -100",
+        "tr a-z A-Z < f.txt",
+        "ls | tr '\\n' ' '",
+        "cut -d: -f1 /etc/passwd | head",
     ],
 )
 def test_harmless_chains_still_auto_approved(cmd, tmp_path, monkeypatch):
@@ -519,6 +522,8 @@ def test_permissions_disabled_never_asks(tmp_path):
         "cat > f.txt",
         "cat a >> b",
         "cat <<EOF > f\nhi\nEOF",
+        "tr -d x < a > b",
+        "cut -c1-5 f >> out",
         "sh -c 'ls' > f",
         # An assignment can change what the command runs
         "A=1 pytest",

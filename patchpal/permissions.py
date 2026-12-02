@@ -110,6 +110,8 @@ class PermissionManager:
             "file",
             "stat",
             "awk",  # Text processing (read-only when not using -i)
+            "tr",
+            "cut",
             # Command/path info
             "which",
             "whereis",
