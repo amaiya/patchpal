@@ -725,14 +725,7 @@ To update it, use edit_file("{info["path"]}", ...) or write_file("{info["path"]}
                 # Empty template - just inform agent
                 memory_msg = f"""# Project Memory (MEMORY.md)
 
-Your project memory file is located at: {info["path"]}
-
-It's currently empty (just the template). The file is automatically loaded at session start.
-
-Note: You can use MEMORY.md in either location:
-- Repository root: MEMORY.md (can be version controlled)
-- Home directory: ~/.patchpal/repos/<repo-name>/MEMORY.md (default)
-Repository root takes priority if both exist."""
+Your project memory file is located at: {info["path"]} (currently empty)."""
 
             # Add as a system message at the start
             self.messages.insert(
