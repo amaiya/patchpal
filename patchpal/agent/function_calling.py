@@ -187,11 +187,6 @@ Commands execute in Windows shell (CMD-compatible commands work in both CMD and 
 """
 else:  # Linux or macOS
     PLATFORM_INFO = f"""## Platform: {os_name} (Unix-like)
-When using run_shell, use Unix commands:
-- File operations: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `rmdir`
-- Search: `grep`, `find`, `which`
-- Path format: Forward slashes `/path/to/file.txt`
-- Chain commands with `&&` or `;`
 """
 
 # Build web tools description
