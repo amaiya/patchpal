@@ -99,6 +99,14 @@ ls -la ~/.patchpal/repos/$(basename $(pwd))/MEMORY.md
 
 If the repository root has `MEMORY.md`, that's what's being used. Otherwise, the home directory version is active.
 
+## AGENTS.md and CLAUDE.md
+
+If `MEMORY.md` has no content of its own (it's missing or only the template), PatchPal loads `AGENTS.md` from the repository root instead, or `CLAUDE.md` if there's no `AGENTS.md`. This picks up instructions that repositories already keep for other coding agents, with no extra setup.
+
+- `MEMORY.md` with content always wins; these files are not combined with it.
+- Only the repository root is checked (not subdirectories or the home directory).
+- A blank file is ignored.
+
 ## Availability
 
 Project memory is available in:

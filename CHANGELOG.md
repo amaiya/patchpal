@@ -9,7 +9,7 @@ Most recent releases are shown at the top. Each release shows:
 ## 1.0.3 (2026-12-01)
 
 ### new:
-- N/A
+- Project memory falls back to `AGENTS.md`, then `CLAUDE.md`, in the repository root when `MEMORY.md` has no content, so instructions written for other coding agents are picked up automatically.
 
 ### changed:
 - Simplified default system prompt

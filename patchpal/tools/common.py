@@ -225,6 +225,9 @@ The agent reads this file at session start to understand your project context.
 
 """
 
+# Instructions files from other agents, loaded when MEMORY.md has no content
+INSTRUCTIONS_FALLBACK_FILES = ("AGENTS.md", "CLAUDE.md")
+
 
 # Create patchpal directory structure in home directory
 # Format: ~/.patchpal/repos/<repo-name>/
@@ -284,9 +287,13 @@ MEMORY_FILE = _ensure_memory_file()
 def get_memory_info() -> dict:
     """Get memory file information for display to agent.
 
+    Uses MEMORY.md (repo root, then ~/.patchpal/repos/<repo-name>/). If it has no
+    user content, falls back to AGENTS.md, then CLAUDE.md, in the repo root.
+
     Returns:
         dict with keys:
         - path: Path to memory file
+        - name: File name (e.g., "MEMORY.md" or "AGENTS.md")
         - exists: bool
         - is_in_repo: bool (True if in repository root)
         - has_content: bool (True if has user content beyond template)
@@ -295,6 +302,7 @@ def get_memory_info() -> dict:
     """
     info = {
         "path": MEMORY_FILE,
+        "name": MEMORY_FILE.name,
         "exists": MEMORY_FILE.exists(),
         "is_in_repo": False,
         "has_content": False,
@@ -327,7 +335,37 @@ def get_memory_info() -> dict:
     except Exception:
         pass
 
+    # No MEMORY.md content: fall back to instructions files shared with other agents
+    if not info["has_content"]:
+        fallback = _find_instructions_file()
+        if fallback is not None:
+            try:
+                content = fallback.read_text(encoding="utf-8")
+            except Exception:
+                content = ""
+            if content.strip():
+                info.update(
+                    {
+                        "path": fallback,
+                        "name": fallback.name,
+                        "exists": True,
+                        "is_in_repo": True,
+                        "has_content": True,
+                        "content": content,
+                        "location_note": "in repository root",
+                    }
+                )
+
     return info
+
+
+def _find_instructions_file() -> Optional[Path]:
+    """Return the first INSTRUCTIONS_FALLBACK_FILES file found in the repo root."""
+    for name in INSTRUCTIONS_FALLBACK_FILES:
+        path = REPO_ROOT / name
+        if path.is_file():
+            return path
+    return None
 
 
 # Permission manager

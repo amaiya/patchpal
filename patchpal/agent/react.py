@@ -181,14 +181,15 @@ class ReActAgent:
 
             # Only add if there's actual content beyond the template
             if info["has_content"]:
+                name = info.get("name", "MEMORY.md")
                 self.messages.append(
                     {
                         "role": "system",
-                        "content": f"""# Project Memory (from MEMORY.md)
+                        "content": f"""# Project Memory (from {name})
 
 {info["content"]}
 
-The information above is from MEMORY.md ({info["location_note"]}) and persists across sessions.""",
+The information above is from {name} ({info["location_note"]}) and persists across sessions.""",
                     }
                 )
         except Exception:
