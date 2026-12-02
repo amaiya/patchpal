@@ -419,6 +419,8 @@ def test_chained_commands_need_approval(cmd, tmp_path):
         "pytest -q 2>/dev/null",
         'grep "a; rm -rf x" f.txt',  # separators inside quotes don't split (POSIX)
         'bash -c "grep x f"',
+        "cat README.md",
+        "ls -la && cat README.md 2>/dev/null | head -100",
     ],
 )
 def test_harmless_chains_still_auto_approved(cmd, tmp_path, monkeypatch):
@@ -514,6 +516,9 @@ def test_permissions_disabled_never_asks(tmp_path):
         "pytest -q &> out.txt",
         "ls >| f",
         "echo hi>f",
+        "cat > f.txt",
+        "cat a >> b",
+        "cat <<EOF > f\nhi\nEOF",
         "sh -c 'ls' > f",
         # An assignment can change what the command runs
         "A=1 pytest",

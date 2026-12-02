@@ -99,7 +99,8 @@ class PermissionManager:
             "find",
             # Directory listing
             "ls",
-            # File reading/paging
+            # File reading/paging (a redirect to a file or a $(...) is still asked every time)
+            "cat",
             "head",
             "tail",
             "sed -n",  # Stream editor (read-only display mode: sed -n 'Np')
