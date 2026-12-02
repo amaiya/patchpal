@@ -774,6 +774,41 @@ def test_prompt_caching_excludes_trailing_datetime_system_message():
     assert cached_system_count == 1
 
 
+def test_prompt_caching_does_not_persist_markers_on_list_content():
+    """Cache markers must not leak into the caller's messages (e.g. self.messages).
+
+    Multimodal tool results (Anthropic images) have list content. Marking them in
+    place persisted the marker into history; stale markers then accumulated and
+    filled Bedrock's 4 slots, so the newest messages were never cached.
+    """
+    from patchpal.agent.function_calling import _apply_prompt_caching
+
+    model = "anthropic/claude-sonnet-4-5"
+    history = []
+    for turn in range(6):
+        history.append({"role": "user", "content": f"q{turn}"})
+        history.append(
+            {
+                "role": "tool",
+                "tool_call_id": f"t{turn}",
+                "name": "read_file",
+                "content": [
+                    {"type": "text", "text": "Image loaded successfully"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
+                ],
+            }
+        )
+        messages = [{"role": "system", "content": "SYSTEM PROMPT"}] + history
+        cached = _apply_prompt_caching(messages, model)
+
+        # Newest two messages and the system prompt are always cached
+        assert _has_cache_marker(cached[0])
+        assert _has_cache_marker(cached[-1])
+        assert _has_cache_marker(cached[-2])
+        # History itself is never mutated
+        assert not any(_has_cache_marker(m) for m in history)
+
+
 def test_datetime_message_distinct_from_system_prompt():
     """The date/time message must be a separate string from SYSTEM_PROMPT.
 

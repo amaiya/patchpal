@@ -365,9 +365,9 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
     - Last 2 non-system messages (recent context, any role except system)
 
     IMPORTANT: AWS Bedrock enforces a hard limit of 4 cache control blocks per request.
-    When images are read, tool results contain multimodal content blocks that can have
-    cache markers added. These markers persist across iterations in self.messages.
-    This function counts existing cache markers and ensures we never exceed the 4 marker limit.
+    Markers are added to copies of messages, never to the caller's message dicts, so
+    they do not persist into self.messages across iterations. Existing markers are
+    still counted so we never exceed the 4 marker limit.
 
     Args:
         messages: List of message dictionaries
@@ -500,11 +500,14 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
         msg = messages[idx]
 
         if isinstance(msg.get("content"), list):
-            # Already structured - add cache marker to the last content block
-            if msg["content"]:
-                last_block = msg["content"][-1]
-                if isinstance(last_block, dict):
-                    last_block.update(cache_marker)
+            # Already structured - add cache marker to a COPY of the last content
+            # block. Mutating in place would persist the marker into self.messages,
+            # where stale markers accumulate and use up Bedrock's 4 slots.
+            if msg["content"] and isinstance(msg["content"][-1], dict):
+                messages[idx] = {
+                    **msg,
+                    "content": msg["content"][:-1] + [{**msg["content"][-1], **cache_marker}],
+                }
         else:
             # Convert simple string content to structured format with cache marker
             content_text = msg.get("content", "")
