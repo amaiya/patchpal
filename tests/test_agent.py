@@ -966,6 +966,59 @@ def test_agent_handles_keyboard_interrupt_with_multiple_tool_calls(monkeypatch):
         TOOL_FUNCTIONS["read_file"] = original_read_file
 
 
+def test_agent_handles_keyboard_interrupt_after_partial_tool_results(monkeypatch):
+    """Ctrl-C on a later tool call must still add results for the remaining calls.
+
+    Regression: cleanup only checked messages[-1]; once the first tool result was
+    appended, the assistant message was no longer last, so the interrupted calls got
+    no result and Bedrock rejected every later request ("Expected toolResult blocks").
+    """
+    from patchpal.agent import create_agent
+    from patchpal.agent.function_calling import TOOL_FUNCTIONS
+
+    monkeypatch.setenv("PATCHPAL_REQUIRE_PERMISSION", "false")
+
+    tool_calls = []
+    for i in range(1, 4):
+        tc = MagicMock()
+        tc.id = f"call_{i}"
+        tc.function.name = "read_file"
+        tc.function.arguments = f'{{"path": "file{i}.txt"}}'
+        tool_calls.append(tc)
+
+    mock_response = MagicMock()
+    mock_response.choices = [MagicMock()]
+    mock_response.choices[0].message = MagicMock()
+    mock_response.choices[0].message.content = ""
+    mock_response.choices[0].message.tool_calls = tool_calls
+
+    original_read_file = TOOL_FUNCTIONS["read_file"]
+    call_count = [0]
+
+    def mock_read_file(path):
+        call_count[0] += 1
+        if call_count[0] == 2:
+            raise KeyboardInterrupt()
+        return "contents"
+
+    TOOL_FUNCTIONS["read_file"] = mock_read_file
+    try:
+        with patch(
+            "patchpal.agent.function_calling.litellm.completion", return_value=mock_response
+        ):
+            agent = create_agent()
+            with pytest.raises(KeyboardInterrupt):
+                agent.run("Read three files")
+
+            tool_msgs = [m for m in agent.messages if m.get("role") == "tool"]
+            assert [m["tool_call_id"] for m in tool_msgs] == ["call_1", "call_2", "call_3"]
+            assert tool_msgs[0]["content"] == "contents"
+            assert "interrupted" in tool_msgs[1]["content"].lower()
+            assert "interrupted" in tool_msgs[2]["content"].lower()
+    finally:
+        TOOL_FUNCTIONS["read_file"] = original_read_file
+
+
 def test_agent_keyboard_interrupt_after_successful_retry(monkeypatch):
     """Test that after cleaning up from interrupt, agent can be used again successfully."""
     from patchpal.agent import create_agent

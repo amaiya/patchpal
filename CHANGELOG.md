@@ -16,6 +16,7 @@ Most recent releases are shown at the top. Each release shows:
 
 ### fixed:
 - Fixed `get_repo_map` including gitignored files (e.g., `build/` copies of source). Root-anchored `.gitignore` patterns like `/site` are now also respected by `find`.
+- Fixed Ctrl-C during a later tool call in a batch leaving the remaining calls without results, which made Bedrock/Anthropic reject every later request ("Expected toolResult blocks").
 
 
 
