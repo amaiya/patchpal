@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "patchpal"
 dynamic = ["version"]
-description = "A Python-native AI coding and automation agent harness for local and cloud LLMs, built for private data and resource-constrained machines."
+description = "A Python-native coding agent harness for regulated environments."
 readme = "README.md"
 authors = [
     { name = "PatchPal Contributors" }
