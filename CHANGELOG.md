@@ -23,6 +23,7 @@ Most recent releases are shown at the top. Each release shows:
 - Fixed the agent being able to overwrite the audit log with `write_file`/`edit_file`, or with shell commands that name `audit.log`.
 - Fixed the agent being able to plant custom tools, skills, or MCP config that run in later sessions (`~/.patchpal` is now read-only in `patchpal-sandbox`, and the file tools refuse these paths).
 - Fixed `patchpal-sandbox` sessions for different repos sharing one memory and audit log folder. Each repo now uses `~/.patchpal/repos/<repo-name>/`, as it does outside the sandbox.
+- Fixed `run_shell` auto-approving read-only commands on credential files, such as `cat .env` or `cat ~/.aws/credentials`.
 
 
 ## 1.0.3 (2026-12-02)
