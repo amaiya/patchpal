@@ -251,6 +251,7 @@ def _patchpal_mounts(monkeypatch, tmp_path):
     work = tmp_path / "myrepo"
     work.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # expanduser on Windows
     monkeypatch.chdir(work)
     with (
         mock.patch.object(sandbox, "detect_runtime", return_value="docker"),
@@ -285,6 +286,7 @@ def test_patchpal_repo_folder_falls_back_to_workspace_at_root(monkeypatch, tmp_p
     home = tmp_path / "home"
     (home / ".patchpal").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # expanduser on Windows
     monkeypatch.setattr(sandbox.os, "getcwd", lambda: "/")
     with (
         mock.patch.object(sandbox, "detect_runtime", return_value="docker"),

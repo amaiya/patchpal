@@ -752,7 +752,7 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
     # the current directory>), so each repository keeps its own memory and log
     # in both modes. The "workspace" fallback covers starting from /, where the
     # name is empty (which would otherwise make all of repos/ writable).
-    patchpal_dir = os.path.expanduser("~/.patchpal")
+    patchpal_dir = os.path.join(os.path.expanduser("~"), ".patchpal")
     if os.path.isdir(patchpal_dir):
         repo_name = os.path.basename(os.path.abspath(os.getcwd())) or "workspace"
         repo_dir = os.path.join(patchpal_dir, "repos", repo_name)
