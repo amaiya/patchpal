@@ -260,13 +260,36 @@ def _patchpal_mounts(monkeypatch, tmp_path):
     return home, [m for m in mounts if ".patchpal" in m]
 
 
-def test_patchpal_dir_is_mounted_read_only_except_workspace_repo(monkeypatch, tmp_path):
-    """The agent must not be able to plant tools, skills, or MCP config for host sessions."""
+def test_patchpal_dir_is_mounted_read_only_except_this_repo(monkeypatch, tmp_path):
+    """The agent must not be able to plant tools, skills, or MCP config for host sessions.
+
+    Only this repository's folder is writable, and it's the same host folder
+    PatchPal uses outside the sandbox (~/.patchpal/repos/<repo name>), so
+    sandbox sessions for different repos don't share memory or audit logs.
+    """
     home, mounts = _patchpal_mounts(monkeypatch, tmp_path)
-    repo_dir = home / ".patchpal" / "repos" / "workspace"
+    repo_dir = home / ".patchpal" / "repos" / "myrepo"
     assert mounts == [
         f"{home / '.patchpal'}:/root/.patchpal:ro",
         f"{repo_dir}:/root/.patchpal/repos/workspace",
     ]
     # Created so the writable mount applies (and MEMORY.md has somewhere to go)
     assert repo_dir.is_dir()
+    # Not created by PatchPal (podman may still add an empty mount point there)
+    assert not (home / ".patchpal" / "repos" / "workspace").exists()
+
+
+def test_patchpal_repo_folder_falls_back_to_workspace_at_root(monkeypatch, tmp_path):
+    """Started from /, the directory name is empty: never mount all of repos/ writable."""
+    home = tmp_path / "home"
+    (home / ".patchpal").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(sandbox.os, "getcwd", lambda: "/")
+    with (
+        mock.patch.object(sandbox, "detect_runtime", return_value="docker"),
+        mock.patch.object(sandbox, "ensure_podman_machine"),
+    ):
+        args, _ = sandbox.build_container_args(_SandboxArgs(), ["--model", "x"])
+    mounts = [args[i + 1] for i, a in enumerate(args) if a == "-v" and ".patchpal" in args[i + 1]]
+    assert f"{home / '.patchpal' / 'repos' / 'workspace'}:/root/.patchpal/repos/workspace" in mounts
+    assert not any(m.startswith(f"{home / '.patchpal' / 'repos'}:") for m in mounts)

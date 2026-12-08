@@ -746,11 +746,16 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
     # that don't exist yet (the agent can't create tools/ itself).
     #
     # The working directory inside the container is always /workspace, so
-    # PatchPal keeps MEMORY.md, the audit log, history, and backups in
-    # ~/.patchpal/repos/workspace (shared by all sandbox sessions, as before).
+    # PatchPal there keeps MEMORY.md, the audit log, history, and backups in
+    # /root/.patchpal/repos/workspace. Back that with the host folder PatchPal
+    # uses for this repository outside the sandbox (~/.patchpal/repos/<name of
+    # the current directory>), so each repository keeps its own memory and log
+    # in both modes. The "workspace" fallback covers starting from /, where the
+    # name is empty (which would otherwise make all of repos/ writable).
     patchpal_dir = os.path.expanduser("~/.patchpal")
     if os.path.isdir(patchpal_dir):
-        repo_dir = os.path.join(patchpal_dir, "repos", "workspace")
+        repo_name = os.path.basename(os.path.abspath(os.getcwd())) or "workspace"
+        repo_dir = os.path.join(patchpal_dir, "repos", repo_name)
         os.makedirs(repo_dir, exist_ok=True)
         container_args.extend(["-v", f"{patchpal_dir}:/root/.patchpal:ro"])
         container_args.extend(["-v", f"{repo_dir}:/root/.patchpal/repos/workspace"])
