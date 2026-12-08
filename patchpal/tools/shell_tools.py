@@ -200,11 +200,38 @@ def _is_vouchable(segment: str, tokens: List[str]) -> bool:
     """False if no grant for the command's name can vouch for the segment.
 
     That's when it runs a command substitution ($(...), backticks, <(...)), writes a
-    file through a redirect, or is an awk program that can run commands or write files.
+    file through a redirect, is an awk program that can run commands or write files,
+    or names a sensitive file (.env, credentials, SSH keys).
     """
     if any(marker in segment for marker in _SUBSTITUTION_MARKERS):
         return False
+    if _names_sensitive_file(tokens):
+        return False
     return not (_writes_file(segment) or _awk_runs_or_writes(tokens, segment))
+
+
+def _names_sensitive_file(tokens: List[str]) -> bool:
+    """True if a token is a path to a sensitive file the file tools refuse to open
+    (see SENSITIVE_PATTERNS), so even a read-only command such as cat asks first.
+
+    Matches whole path components ("cat .env" and "head ~/.aws/credentials", but not
+    "README.environment.md"), plus .env variants such as .env.staging. This catches
+    the agent reading credentials by accident or in the open; a command that never
+    spells out the name (cat .e*, a variable) isn't caught here.
+    """
+    for token in tokens:
+        path = token.strip("'\"").replace("\\", "/").lower()
+        if "=" in path and not path.startswith(("/", ".", "~")):
+            path = path.split("=", 1)[1]  # --env-file=.env, KEY=.env
+        if not path:
+            continue
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        if name == ".env" or name.startswith(".env."):
+            return True
+        for pattern in common.SENSITIVE_PATTERNS:
+            if path == pattern or path.endswith("/" + pattern) or name == pattern:
+                return True
+    return False
 
 
 def _find_parts(

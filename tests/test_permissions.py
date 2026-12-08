@@ -407,6 +407,12 @@ def _ask(manager, cmd):
         "pgrep -f pytest; pkill -f pytest",
         # Multi-word patterns match whole words only
         "git statusx",
+        # Read-only commands still ask when they name a sensitive file
+        "cat .env",
+        "grep KEY config/.env.local",
+        "head ~/.aws/credentials",
+        "cat ~/.ssh/id_ed25519",
+        "ls; cat credentials.json",
     ],
 )
 def test_chained_commands_need_approval(cmd, tmp_path):
@@ -435,6 +441,9 @@ def test_chained_commands_need_approval(cmd, tmp_path):
         "timeout 10 sleep 5",
         "pgrep -f pytest",
         "pgrep -a python | head -5",
+        # Only whole sensitive file names ask, not names that contain them
+        "cat README.environment.md",
+        "ls .venv",
     ],
 )
 def test_harmless_chains_still_auto_approved(cmd, tmp_path, monkeypatch):

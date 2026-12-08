@@ -113,14 +113,14 @@ This section covers credential protection, human-in-the-loop approvals, and audi
 
 ### Credential Protection
 
-The file tools (such as `read_file` and `edit_file`) refuse to open sensitive files, including `.env`, `credentials.json`, `.aws/credentials`, and `.ssh/id_rsa`, unless `PATCHPAL_ALLOW_SENSITIVE=true` is set (see [Configuration](configuration.md)). Blocked attempts are recorded in the [audit log](#audit-logging).
+The file tools (such as `read_file` and `edit_file`) refuse to open sensitive files, including `.env`, `credentials.json`, `.aws/credentials`, and `.ssh/id_rsa`, unless `PATCHPAL_ALLOW_SENSITIVE=true` is set (see [Configuration](configuration.md)). Shell commands that name these files always ask for approval, even read-only ones like `cat`. Blocked attempts are recorded in the [audit log](#audit-logging).
 
-This check has limits:
-
-- It applies to the file tools only. A shell command such as `cat .env` isn't blocked by it. In interactive mode, the command still needs approval.
-- Values passed into the sandbox with `--env-file` or `-e` are environment variables inside the container. See [Security Considerations](usage/sandbox.md#security-considerations).
-
-To keep the agent from reading `.env` files, keep them out of the workspace, including out of git history. Run the sandbox from a directory without them, and pass credentials as [short-lived tokens](usage/sandbox.md#aws-bedrock-with-sso-adfs) instead.
+!!! tip "Keep credentials out of the workspace"
+    Run the sandbox from a directory without `.env` files, including in git
+    history, and pass credentials as
+    [short-lived tokens](usage/sandbox.md#aws-bedrock-with-sso-adfs). Values
+    passed with `--env-file` or `-e` are environment variables inside the
+    container (see [Security Considerations](usage/sandbox.md#security-considerations)).
 
 ### Human-in-the-Loop Approvals
 
