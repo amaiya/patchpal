@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 
 from patchpal.agent import PatchPalAgent, create_agent, create_react_agent
-from patchpal.config import config
+from patchpal.config import DEFAULT_MODEL, config
 from patchpal.tools import audit_logger, set_require_permission_for_all
 from patchpal.tools.common import reset_operation_counter
 
@@ -319,7 +319,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="PatchPal - Claude Code Clone",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
+        epilog=f"""
 Examples:
   patchpal                                    # Use default model
   patchpal --model openai/gpt-4o              # Use GPT-4o
@@ -328,7 +328,7 @@ Examples:
   PATCHPAL_MODEL=openai/gpt-4o patchpal       # Use environment variable
 
 Supported models: Any LiteLLM-supported model
-  - Anthropic: anthropic/claude-sonnet-4-5 (default), anthropic/claude-opus-4-5, etc.
+  - Anthropic: {DEFAULT_MODEL} (default), anthropic/claude-opus-4-5, etc.
   - OpenAI: openai/gpt-4o, openai/gpt-3.5-turbo, etc.
   - Ollama (local): ollama_chat/llama3.1, ollama_chat/codellama, ollama_chat/deepseek-coder, etc.
   - Others: See https://docs.litellm.ai/docs/providers

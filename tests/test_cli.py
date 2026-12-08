@@ -1,11 +1,20 @@
 """Tests for patchpal.cli module."""
 
+import os
+
+# Stop litellm from loading a local .env on import (must be set before importing patchpal modules)
+os.environ["LITELLM_MODE"] = "PRODUCTION"
+
 import sys
 from unittest.mock import ANY, MagicMock, patch
 
 
 def test_main_uses_default_model(monkeypatch):
     """Test that main() uses the default model when no args provided."""
+    # Import before clearing env vars: importing litellm loads .env, which could set PATCHPAL_MODEL again
+    from patchpal.cli.interactive import main
+    from patchpal.config import DEFAULT_MODEL
+
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.delenv("PATCHPAL_LITELLM_KWARGS", raising=False)
     monkeypatch.delenv("PATCHPAL_MODEL", raising=False)
@@ -18,13 +27,11 @@ def test_main_uses_default_model(monkeypatch):
         mock_agent = MagicMock()
         mock_create.return_value = mock_agent
 
-        from patchpal.cli.interactive import main
-
         main()
 
         # Verify create_agent was called with default model (custom_tools can be anything)
         mock_create.assert_called_once_with(
-            model_id="anthropic/claude-sonnet-4-5",
+            model_id=DEFAULT_MODEL,
             custom_tools=ANY,
             enabled_tools=None,
             litellm_kwargs=None,

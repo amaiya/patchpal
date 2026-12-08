@@ -34,11 +34,12 @@ def mock_memory_file(tmp_path, monkeypatch):
 def test_create_agent_default_model():
     """Test creating an agent with default model."""
     from patchpal.agent import create_agent
+    from patchpal.config import DEFAULT_MODEL
 
     agent = create_agent()
 
     # Verify agent was created with default model
-    assert agent.model_id == "anthropic/claude-sonnet-4-5"
+    assert agent.model_id == DEFAULT_MODEL
     assert agent.messages == []
 
 

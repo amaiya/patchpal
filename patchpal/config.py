@@ -21,6 +21,9 @@ Note: This module provides centralized access to all PATCHPAL_* environment vari
 import os
 from typing import Optional
 
+# Default LLM model (used when no CLI arg or PATCHPAL_MODEL env var is given)
+DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"
+
 
 def _get_env_bool(env_var: str, default: str = "false") -> bool:
     """Parse environment variable as boolean.
@@ -53,7 +56,7 @@ class Config:
     @property
     def MODEL(self) -> str:
         """Default LLM model to use."""
-        return os.getenv("PATCHPAL_MODEL", "anthropic/claude-sonnet-4-5")
+        return os.getenv("PATCHPAL_MODEL", DEFAULT_MODEL)
 
     @property
     def LLM_TIMEOUT(self) -> int:

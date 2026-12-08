@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from patchpal.agent.function_calling import PatchPalAgent
-from patchpal.config import config
+from patchpal.config import DEFAULT_MODEL, config
 
 # Tools used when enabled_tools isn't given (same set as PATCHPAL_MINIMAL_TOOLS)
 TINY_DEFAULT_TOOLS = ["read_file", "read_lines", "edit_file", "write_file", "run_shell"]
@@ -64,7 +64,7 @@ class TinyAgent(PatchPalAgent):
 
     def __init__(
         self,
-        model_id: str = "anthropic/claude-sonnet-4-5",
+        model_id: str = DEFAULT_MODEL,
         custom_tools: Optional[List[Callable]] = None,
         enabled_tools: Optional[List[str]] = None,
         litellm_kwargs: Optional[Dict[str, Any]] = None,
@@ -479,7 +479,7 @@ class TinyAgent(PatchPalAgent):
 
 
 def create_tiny_agent(
-    model_id: str = "anthropic/claude-sonnet-4-5",
+    model_id: str = DEFAULT_MODEL,
     custom_tools: Optional[List[Callable]] = None,
     enabled_tools: Optional[List[str]] = None,
     litellm_kwargs: Optional[Dict[str, Any]] = None,

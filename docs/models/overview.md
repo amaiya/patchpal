@@ -16,7 +16,7 @@ patchpal
 ```
 
 ## 3. Default Model
-If no model is specified, PatchPal uses `anthropic/claude-sonnet-4-5` (Claude Sonnet 4.5).
+If no model is specified, PatchPal uses `anthropic/claude-sonnet-5-5`.
 
 ## Supported Models
 

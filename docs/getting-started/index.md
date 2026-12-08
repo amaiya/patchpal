@@ -114,7 +114,7 @@ export HOSTED_VLLM_API_KEY=token-abc123           # optional depending on your v
 
 3. **Run PatchPal**:
 ```bash
-# Use default model (anthropic/claude-sonnet-4-5)
+# Use default model (anthropic/claude-sonnet-5-5)
 patchpal
 
 # Use a specific model via command-line argument

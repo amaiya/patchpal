@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 
 from patchpal.cli.streaming import stream_completion
-from patchpal.config import config
+from patchpal.config import DEFAULT_MODEL, config
 from patchpal.context import ContextManager
 from patchpal.tools.definitions import get_tools
 
@@ -536,7 +536,7 @@ class PatchPalAgent:
 
     def __init__(
         self,
-        model_id: str = "anthropic/claude-sonnet-4-5",
+        model_id: str = DEFAULT_MODEL,
         custom_tools: Optional[List[Callable]] = None,
         enabled_tools: Optional[List[str]] = None,
         litellm_kwargs: Optional[Dict[str, Any]] = None,
@@ -2039,7 +2039,7 @@ Repository root takes priority if both exist."""
 
 
 def create_agent(
-    model_id: str = "anthropic/claude-sonnet-4-5",
+    model_id: str = DEFAULT_MODEL,
     custom_tools: Optional[List[Callable]] = None,
     enabled_tools: Optional[List[str]] = None,
     litellm_kwargs: Optional[Dict[str, Any]] = None,
@@ -2047,7 +2047,7 @@ def create_agent(
     """Create and return a PatchPal agent.
 
     Args:
-        model_id: LiteLLM model identifier (default: anthropic/claude-sonnet-4-5)
+        model_id: LiteLLM model identifier (default: patchpal.config.DEFAULT_MODEL)
         custom_tools: Optional list of Python functions to use as custom tools.
                      Each function should have type hints and a docstring.
         enabled_tools: Optional list of tool names to enable (whitelist). If provided,

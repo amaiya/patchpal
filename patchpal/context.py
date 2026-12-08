@@ -150,6 +150,7 @@ class ContextManager:
     MODEL_LIMITS = {
         # Anthropic Claude models
         "claude-opus-4": 200_000,
+        "claude-sonnet-5-5": 1_000_000,
         "claude-sonnet-4": 200_000,
         "claude-haiku-4": 200_000,
         "claude-3-5-sonnet": 200_000,

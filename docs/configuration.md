@@ -6,7 +6,7 @@ PatchPal can be configured through `PATCHPAL_*` environment variables to customi
 
 ```bash
 export PATCHPAL_MODEL=openai/gpt-5.2          # Override default model
-# Priority: CLI arg > PATCHPAL_MODEL env var > default (anthropic/claude-sonnet-4-5)
+# Priority: CLI arg > PATCHPAL_MODEL env var > default (anthropic/claude-sonnet-5-5)
 
 # Extra LiteLLM parameters (JSON format)
 export PATCHPAL_LITELLM_KWARGS='{"reasoning_effort": "high", "temperature": 0.7}'
