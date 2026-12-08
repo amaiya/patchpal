@@ -13,7 +13,7 @@
 **Key Features**
 - [Local Models](https://amaiya.github.io/patchpal/models/local-models/) with [small-context-window support](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) (TinyAgent)
 - [Sandbox Mode](https://amaiya.github.io/patchpal/usage/sandbox/) for secure container isolation with [deny-by-default network egress](https://amaiya.github.io/patchpal/usage/sandbox/#network-restrictions) on Linux, macOS, and Windows
-- [Regulated-environment controls](https://amaiya.github.io/patchpal/safety/#regulated-environments): human-in-the-loop approvals (can be turned off), credential protection, and tamper-evident audit logging
+- [Regulated-environment controls](https://amaiya.github.io/patchpal/safety/#regulated-environments): human-in-the-loop approvals with approval fatigue mitigations (can optionally be disabled), credential protection, and tamper-evident audit logging
 - [Python SDK](https://amaiya.github.io/patchpal/usage/python-api/) for flexibility and extensibility
 - [Terminal Interface](https://amaiya.github.io/patchpal/usage/interactive/) for interactive development
 - [Built-in](https://amaiya.github.io/patchpal/features/tools/) and [Custom Tools](https://amaiya.github.io/patchpal/features/custom-tools/)

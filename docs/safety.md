@@ -126,6 +126,8 @@ The file tools (such as `read_file` and `edit_file`) refuse to open sensitive fi
 
 The approval prompts described under **Permission System** above are on by default in interactive mode. Each decision (approved once, approved for the session, or rejected) is written to the [audit log](#audit-logging).
 
+To reduce approval fatigue, a fixed list of common read-only commands (such as `ls`, `grep`, and `git status`) and test commands (such as `pytest`) run without a prompt. Each command in a chain or pipeline is checked separately, a command that writes to a file or uses `$(...)` still prompts, and every auto-approved command is recorded in the audit log.
+
 If your regulations don't require approvals, turn them off:
 
 ```bash
