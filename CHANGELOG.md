@@ -9,13 +9,15 @@ Most recent releases are shown at the top. Each release shows:
 ## 1.0.4 (TBD)
 
 ### new:
-- N/A
+- `verify_audit_log()` checks audit log hash chains, including rotated files.
+- `PATCHPAL_AUDIT_USER` sets the user name in the audit log.
 
 ### changed:
-- N/A
+- Audit log sessions now end with `SESSION_END`, so entries removed from the end are detected.
+- `run_shell` commands are no longer cut to 50 characters in the audit log.
 
 ### fixed:
-- N/A
+- Fixed the audit log user being `unknown` in `patchpal-sandbox`.
 
 
 ## 1.0.3 (2026-12-02)
