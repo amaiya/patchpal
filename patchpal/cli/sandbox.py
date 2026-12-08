@@ -736,10 +736,24 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
     # Track mounted paths to avoid duplicates
     mounted_paths = set()
 
-    # Mount ~/.patchpal if it exists
+    # Mount ~/.patchpal if it exists.
+    # SECURITY: Mounted read-only, with only the sandbox's repository folder
+    # writable. The rest of ~/.patchpal holds things PatchPal runs or loads when
+    # a session starts on the host: custom tools (tools/*.py are imported), MCP
+    # servers (mcp-config.json commands are started), and skills. If the agent
+    # could write there, code it planted from inside the container would run in
+    # the user's next session outside it. A read-only parent also covers paths
+    # that don't exist yet (the agent can't create tools/ itself).
+    #
+    # The working directory inside the container is always /workspace, so
+    # PatchPal keeps MEMORY.md, the audit log, history, and backups in
+    # ~/.patchpal/repos/workspace (shared by all sandbox sessions, as before).
     patchpal_dir = os.path.expanduser("~/.patchpal")
     if os.path.isdir(patchpal_dir):
-        container_args.extend(["-v", f"{patchpal_dir}:/root/.patchpal"])
+        repo_dir = os.path.join(patchpal_dir, "repos", "workspace")
+        os.makedirs(repo_dir, exist_ok=True)
+        container_args.extend(["-v", f"{patchpal_dir}:/root/.patchpal:ro"])
+        container_args.extend(["-v", f"{repo_dir}:/root/.patchpal/repos/workspace"])
         mounted_paths.add(patchpal_dir)
 
     # Mount ~/.aws if it exists (read-only).

@@ -236,3 +236,34 @@ def test_shell_commands_that_modify_the_audit_log_are_blocked(fake_home, cmd):
 def test_shell_commands_that_read_the_audit_log_are_allowed(cmd):
     shell_tools = importlib.import_module("patchpal.tools.shell_tools")
     assert not shell_tools._modifies_audit_log(cmd)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".patchpal/tools/evil.py",
+        ".patchpal/tools/sub/evil.py",
+        ".patchpal/skills/x/SKILL.md",
+        ".patchpal/mcp-config.json",
+    ],
+)
+@pytest.mark.parametrize("where", ["home", "repo"])
+def test_file_tools_cannot_write_startup_paths(fake_home, where, relative):
+    """A planted custom tool or MCP server would run, unprompted, in the next session."""
+    common = importlib.import_module("patchpal.tools.common")
+    file_writing = importlib.import_module("patchpal.tools.file_writing")
+    root = fake_home.parents[3] if where == "home" else common.REPO_ROOT
+    target = root / relative
+    with pytest.raises(ValueError, match="custom tools, skills, or MCP config"):
+        file_writing.write_file(str(target), "x = 1\n")
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("relative", ["tools/evil.py", "src/mcp-config.json", "skills.md"])
+def test_file_tools_can_write_similar_repo_paths(fake_home, relative):
+    """Only .patchpal/ startup paths are blocked, not ordinary repo files."""
+    common = importlib.import_module("patchpal.tools.common")
+    file_writing = importlib.import_module("patchpal.tools.file_writing")
+    target = common.REPO_ROOT / relative
+    file_writing.write_file(str(target), "x = 1\n")
+    assert target.read_text() == "x = 1\n"

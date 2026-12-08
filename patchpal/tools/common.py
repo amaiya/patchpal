@@ -1036,6 +1036,12 @@ def _is_inside_patchpal_dir(path: Path) -> bool:
 # audit.log and its rotated backups (audit.log.1, audit.log.2, ...)
 _AUDIT_LOG_NAME = re.compile(r"audit\.log(\.\d+)?")
 
+# Paths PatchPal runs or loads when a session starts, relative to ~/.patchpal
+# and to a repository's .patchpal/: custom tools are imported, MCP servers are
+# started, and skills are read as prompts
+_STARTUP_DIRS = ("tools", "skills")
+_STARTUP_FILES = ("mcp-config.json",)
+
 
 def _is_audit_log(path: Path) -> bool:
     """True if path is a PatchPal audit log (audit.log or a rotated backup)
@@ -1066,6 +1072,55 @@ def _check_not_audit_log(path: str, p: Path) -> None:
     except Exception:
         pass  # Don't fail if audit logging fails
     raise ValueError(f"Writing to the audit log is blocked: {path}")
+
+
+def _is_startup_path(path: Path) -> bool:
+    """True if path is something PatchPal runs or loads when a session starts:
+    a file in tools/ or skills/, or mcp-config.json, under ~/.patchpal or the
+    repository's .patchpal/."""
+    roots = [Path.home() / ".patchpal", REPO_ROOT / ".patchpal"]
+    for root in roots:
+        try:
+            parts = path.relative_to(root.resolve()).parts
+        except (ValueError, OSError):
+            continue
+        if not parts:
+            continue
+        if parts[0] in _STARTUP_DIRS:
+            return True
+        if len(parts) == 1 and parts[0] in _STARTUP_FILES:
+            return True
+    return False
+
+
+def _check_not_startup_path(path: str, p: Path) -> None:
+    """Block the file tools from writing code that PatchPal runs at startup.
+
+    A custom tool in ~/.patchpal/tools/ (or the repository's .patchpal/tools/) is
+    imported when the next session starts, with no prompt, so a tool planted by
+    the agent would run outside any approval. The same goes for MCP server
+    commands in mcp-config.json. Skills are prompts, not code, but are blocked
+    too. Reading these paths is still allowed.
+
+    Raises:
+        ValueError: If p is a startup path
+    """
+    if not _is_startup_path(p):
+        return
+    try:
+        from patchpal.tools.audit import log_action_blocked
+
+        log_action_blocked(
+            tool_name="file_access",
+            description=f"Write to startup path: {path}",
+            reason="startup_path",
+        )
+    except Exception:
+        pass  # Don't fail if audit logging fails
+    raise ValueError(
+        f"Writing to PatchPal's custom tools, skills, or MCP config is blocked: {path}\n"
+        f"Add or change these yourself, outside PatchPal"
+    )
 
 
 def _get_permission_pattern_for_path(path: str, resolved_path: Path) -> str:

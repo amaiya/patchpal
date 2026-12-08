@@ -241,3 +241,32 @@ def test_dropped_capabilities_in_container(mode, tmp_path):
     assert "started" in result.stdout, result.stderr
     assert "remount-allowed" not in result.stdout
     assert "iptables-allowed" not in result.stdout
+
+
+def _patchpal_mounts(monkeypatch, tmp_path):
+    """Return the -v mounts patchpal-sandbox makes for ~/.patchpal."""
+    home = tmp_path / "home"
+    (home / ".patchpal").mkdir(parents=True)
+    work = tmp_path / "myrepo"
+    work.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(work)
+    with (
+        mock.patch.object(sandbox, "detect_runtime", return_value="docker"),
+        mock.patch.object(sandbox, "ensure_podman_machine"),
+    ):
+        args, _ = sandbox.build_container_args(_SandboxArgs(), ["--model", "x"])
+    mounts = [args[i + 1] for i, a in enumerate(args) if a == "-v"]
+    return home, [m for m in mounts if ".patchpal" in m]
+
+
+def test_patchpal_dir_is_mounted_read_only_except_workspace_repo(monkeypatch, tmp_path):
+    """The agent must not be able to plant tools, skills, or MCP config for host sessions."""
+    home, mounts = _patchpal_mounts(monkeypatch, tmp_path)
+    repo_dir = home / ".patchpal" / "repos" / "workspace"
+    assert mounts == [
+        f"{home / '.patchpal'}:/root/.patchpal:ro",
+        f"{repo_dir}:/root/.patchpal/repos/workspace",
+    ]
+    # Created so the writable mount applies (and MEMORY.md has somewhere to go)
+    assert repo_dir.is_dir()
