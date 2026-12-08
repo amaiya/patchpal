@@ -107,4 +107,80 @@ Format:
 - `"tool_name": true` - Grant all operations for this tool (no more prompts)
 - `"tool_name": ["pattern1", "pattern2"]` - Grant only specific patterns (e.g., specific commands or file names)
 
+## Regulated Environments
+
+This section covers credential protection, human-in-the-loop approvals, and audit logging in more detail, including where each control stops. For container isolation and network egress control, see [Sandbox Mode](usage/sandbox.md) and its [Network Restrictions](usage/sandbox.md#network-restrictions) section.
+
+### Credential Protection
+
+The file tools (such as `read_file` and `edit_file`) refuse to open sensitive files, including `.env`, `credentials.json`, `.aws/credentials`, and `.ssh/id_rsa`, unless `PATCHPAL_ALLOW_SENSITIVE=true` is set (see [Configuration](configuration.md)). Blocked attempts are recorded in the [audit log](#audit-logging).
+
+This check has limits:
+
+- It applies to the file tools only. A shell command such as `cat .env` isn't blocked by it. In interactive mode, the command still needs approval.
+- Values passed into the sandbox with `--env-file` or `-e` are environment variables inside the container. See [Security Considerations](usage/sandbox.md#security-considerations).
+
+To keep the agent from reading `.env` files, keep them out of the workspace, including out of git history. Run the sandbox from a directory without them, and pass credentials as [short-lived tokens](usage/sandbox.md#aws-bedrock-with-sso-adfs) instead.
+
+### Human-in-the-Loop Approvals
+
+The approval prompts described under **Permission System** above are on by default in interactive mode. Each decision (approved once, approved for the session, or rejected) is written to the [audit log](#audit-logging).
+
+If your regulations don't require approvals, turn them off:
+
+```bash
+export PATCHPAL_REQUIRE_PERMISSION=false
+```
+
+[Autopilot Mode](usage/autopilot.md) turns them off automatically. To go the other way and require approval for every operation, including reads, see [Maximum Security Mode](models/offline-deployment.md#maximum-security-mode).
+
+Turning approvals off doesn't turn off command blocking. Privilege escalation commands (`sudo`, `su`, `doas` on Linux and macOS; `runas`, `psexec` on Windows) and dangerous patterns (such as `rm -rf /`) are blocked either way, and each attempt is logged. Only `PATCHPAL_ALLOW_SUDO=true` turns blocking off (see [Configuration](configuration.md)).
+
+### Audit Logging
+
+The audit log is described under **Operational Safety** above. Each entry is a JSON object with these fields:
+
+| Field | Contents |
+|-------|----------|
+| `timestamp` | UTC time of the event |
+| `session_id` | Unique ID for the agent session |
+| `user` | User name, from `PATCHPAL_AUDIT_USER`, `USER`, `USERNAME`, or `LOGNAME` (first one set). `patchpal-sandbox` sets `PATCHPAL_AUDIT_USER` to the host user |
+| `event_type` | `SESSION_START`, `USER_PROMPT`, `TOOL_EXECUTION`, `ACTION_APPROVED`, `ACTION_BLOCKED`, `ACTION_RESULT`, `AGENT_RESPONSE`, or `SESSION_END` |
+| `tool_name`, `parameters`, `description` | The proposed action and its arguments |
+| `approval_type`, `reason`, `outcome` | How the action was approved or why it was blocked, and whether it succeeded |
+| `prev_hash`, `hash` | Hash chain (see below) |
+
+Prompts and responses are cut to 1,000 characters and tool arguments, including shell commands, to 200, unless `PATCHPAL_AUDIT_LOG_FULL=true` is set (see [Configuration](configuration.md)).
+
+**Tamper evidence.** Each entry includes a SHA-256 hash of its contents and the hash of the entry before it, so each session forms one chain. The chain ends with a `SESSION_END` entry, which is logged when PatchPal exits, including when it's used from Python. To check the chains, run this script (change `<repo-name>`):
+
+```python
+from pathlib import Path
+
+from patchpal.tools.audit import verify_audit_log
+
+log_file = Path.home() / ".patchpal/repos/<repo-name>/audit.log"
+for result in verify_audit_log(log_file):  # also reads rotated audit.log.1 to .3
+    if result["status"] != "ok":
+        print(result["session_id"], result["status"], result["error"])
+```
+
+Each session is reported with one of these statuses:
+
+- `ok`: the chain is intact and ends with `SESSION_END`.
+- `broken`: an entry was edited or removed, or the start of the session was deleted by log rotation.
+- `incomplete`: the chain is intact but doesn't end with `SESSION_END`. Entries were removed from the end, the process was killed before it could log the end, or the session is still running. Sessions logged by older PatchPal versions, which didn't always log `SESSION_END`, are often reported this way.
+
+The audit log has these limits:
+
+- **Tampering is detected, not prevented.** Removing a whole session isn't detected. The hashes use no secret key, so anyone who can write to the file can also rebuild a valid chain.
+- **The agent can write to the log in the sandbox.** `patchpal-sandbox` mounts `~/.patchpal` into the container with write access, and the agent runs as root inside it. To keep logs out of the agent's reach, send them to a separate log store.
+- **The user name isn't verified.** It comes from an environment variable.
+- **Some lines aren't hash-chained.** Session statistics (LLM calls, tokens, cost) at exit and warnings such as failed backups are logged as plain text. Logs from older PatchPal versions are entirely plain text. `verify_audit_log` skips these lines.
+
+### Other Limits
+
+- **Network isolation must be turned on.** Without `--restrict-network`, the sandbox allows all outbound traffic. Web tools are on unless `PATCHPAL_ENABLE_WEB=false` is set.
+- **Reads aren't limited to the repository.** The agent can read any file it can see. In the sandbox, that's the working directory and anything else mounted into the container.
+
 <!--**Test coverage:** 131 tests including 38 dedicated security tests and 11 skills tests-->

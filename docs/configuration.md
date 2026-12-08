@@ -179,6 +179,7 @@ export PATCHPAL_MAX_OUTPUT_LINES=500         # Max lines of shell output (defaul
 # Logging & Auditing
 export PATCHPAL_AUDIT_LOG=false              # Log operations to ~/.patchpal/repos/<repo-name>/audit.log (default: true)
 export PATCHPAL_AUDIT_LOG_FULL=true          # Log prompts and responses in full, without truncation (default: false)
+export PATCHPAL_AUDIT_USER=alice             # User name recorded in the audit log (default: USER/USERNAME/LOGNAME; set to the host user by patchpal-sandbox)
                                               # Also lifts the secondary length cap on logged tool parameters.
                                               # Note: tool parameters are still summarized at the call site (e.g.
                                               # commands/paths are abbreviated), so this does not capture complete

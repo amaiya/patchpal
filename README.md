@@ -12,12 +12,11 @@
 
 **Key Features**
 - [Local Models](https://amaiya.github.io/patchpal/models/local-models/) with [small-context-window support](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) (TinyAgent)
-- [Sandbox Mode](https://amaiya.github.io/patchpal/usage/sandbox/) for secure container isolation with network restrictions on Linux, macOS, and Windows
-  - **Isolation:** runs in an OCI-compliant container (Podman or Docker, rootless Podman preferred), not on the host OS. Only the working directory and explicitly mounted folders are visible to the agent
-  - **Network egress control:** `--restrict-network` denies all outbound traffic by default, except to the configured model endpoint (e.g., AWS Bedrock GovCloud). The firewall is set up before the agent starts, and the agent can't change it
-  - **Credential protection:** `.env` files and credential files are blocked from the agent. Works with short-lived tokens (e.g., AWS SSO profiles, mounted read-only)
-  - **Human-in-the-loop:** in interactive mode, shell commands and file changes need approval before they run. If your regulations don't require it, turn this off with `PATCHPAL_REQUIRE_PERMISSION=false` (autopilot turns it off automatically). Privilege escalation (`sudo`, `su`, `runas`) and dangerous patterns (e.g., `rm -rf /`) are blocked either way
-  - **Audit logging:** structured JSON logs with session IDs, timestamps, user identity, prompts, proposed actions with parameters, approve/reject decisions, and outcomes. Entries are hash-chained (SHA-256), so tampering can be detected
+- [Sandbox Mode](https://amaiya.github.io/patchpal/usage/sandbox/) for secure container isolation on Linux, macOS, and Windows, with:
+  - [Network egress control](https://amaiya.github.io/patchpal/usage/sandbox/#network-restrictions) (deny-by-default, model endpoint only)
+  - [Credential protection](https://amaiya.github.io/patchpal/safety/#credential-protection) and [short-lived token support](https://amaiya.github.io/patchpal/usage/sandbox/#aws-bedrock-with-sso-adfs)
+  - [Human-in-the-loop approvals](https://amaiya.github.io/patchpal/safety/#human-in-the-loop-approvals) (on by default, can be turned off)
+  - [Tamper-evident audit logging](https://amaiya.github.io/patchpal/safety/#audit-logging)
 - [Python SDK](https://amaiya.github.io/patchpal/usage/python-api/) for flexibility and extensibility
 - [Terminal Interface](https://amaiya.github.io/patchpal/usage/interactive/) for interactive development
 - [Built-in](https://amaiya.github.io/patchpal/features/tools/) and [Custom Tools](https://amaiya.github.io/patchpal/features/custom-tools/)
