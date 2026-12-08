@@ -15,6 +15,7 @@ Most recent releases are shown at the top. Each release shows:
 ### changed:
 - Audit log sessions now end with `SESSION_END`, so entries removed from the end are detected.
 - `run_shell` commands are no longer cut to 50 characters in the audit log.
+- `sleep` is now approved by default in `run_shell` (commands chained after it are still checked).
 
 ### fixed:
 - Fixed the audit log user being `unknown` in `patchpal-sandbox`.

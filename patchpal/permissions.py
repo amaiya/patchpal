@@ -120,6 +120,8 @@ class PermissionManager:
             # Printing text (a redirect to a file or a $(...) is still asked every time)
             "echo",
             "printf",
+            # Waiting
+            "sleep",
             # Network diagnostic
             "ifconfig",
             # Disk/system info
