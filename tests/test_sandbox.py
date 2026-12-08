@@ -1,6 +1,7 @@
 """Tests for patchpal-sandbox network restrictions (allowed URLs, ports, flag validation)."""
 
 import re
+import shutil
 import subprocess
 import sys
 from unittest import mock
@@ -166,3 +167,77 @@ def test_host_user_is_passed_for_the_audit_log(monkeypatch):
 
 def test_explicit_audit_user_is_not_overridden(monkeypatch):
     assert _audit_user_args(monkeypatch, ["PATCHPAL_AUDIT_USER=bob"]) == ["PATCHPAL_AUDIT_USER=bob"]
+
+
+def _restricted_script(monkeypatch):
+    """Return the bash script patchpal-sandbox runs with --restrict-network."""
+    sandbox_args = _SandboxArgs()
+    sandbox_args.restrict_network = True
+    sandbox_args.allow_url = ["https://example.com"]
+    with (
+        mock.patch.object(sandbox, "detect_runtime", return_value="docker"),
+        mock.patch.object(sandbox, "ensure_podman_machine"),
+    ):
+        args, _ = sandbox.build_container_args(sandbox_args, ["--model", "x"])
+    return args[args.index("-c") + 1]
+
+
+def test_agent_drops_firewall_and_mount_capabilities(monkeypatch):
+    """The agent must not keep NET_ADMIN (iptables) or SYS_ADMIN (mount/umount)."""
+    script = _restricted_script(monkeypatch)
+    line = next(line for line in script.splitlines() if "exec setpriv" in line)
+    assert f"--inh-caps {sandbox.AGENT_DROPPED_CAPS}" in line
+    assert f"--bounding-set {sandbox.AGENT_DROPPED_CAPS}" in line
+    dropped = sandbox.AGENT_DROPPED_CAPS.split(",")
+    for cap in ("-net_admin", "-net_raw", "-sys_admin"):
+        assert cap in dropped
+    # Only drops: "-all,+..." would fail where a kept capability isn't granted
+    assert all(cap.startswith("-") for cap in dropped)
+    assert "-all" not in dropped
+
+
+def _image_available():
+    if not shutil.which("podman"):
+        return False
+    result = subprocess.run(
+        ["podman", "image", "exists", "ghcr.io/amaiya/patchpal-sandbox:latest"],
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
+@pytest.mark.skipif(not _image_available(), reason="requires podman and the sandbox image")
+@pytest.mark.parametrize("mode", ["--cap-add=NET_ADMIN", "--privileged"])
+def test_dropped_capabilities_in_container(mode, tmp_path):
+    """The agent starts, but can't remount read-only mounts or change the firewall."""
+    probe = (
+        "mount -o remount,rw,bind /ro 2>/dev/null && echo remount-allowed; "
+        "iptables -F OUTPUT 2>/dev/null && echo iptables-allowed; "
+        "echo started"
+    )
+    result = subprocess.run(
+        [
+            "podman",
+            "run",
+            "--rm",
+            mode,
+            "--cgroup-manager=cgroupfs",
+            "-v",
+            f"{tmp_path}:/ro:ro",
+            "ghcr.io/amaiya/patchpal-sandbox:latest",
+            "setpriv",
+            "--inh-caps",
+            sandbox.AGENT_DROPPED_CAPS,
+            "--bounding-set",
+            sandbox.AGENT_DROPPED_CAPS,
+            "sh",
+            "-c",
+            probe,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert "started" in result.stdout, result.stderr
+    assert "remount-allowed" not in result.stdout
+    assert "iptables-allowed" not in result.stdout

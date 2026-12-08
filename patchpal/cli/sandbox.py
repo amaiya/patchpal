@@ -18,6 +18,43 @@ import shutil
 import subprocess
 import sys
 
+# Capabilities dropped before the agent starts with --restrict-network. This
+# includes CAP_NET_ADMIN (iptables) and CAP_SYS_ADMIN (mount/umount), plus the
+# rest of what rootless Podman's --privileged adds beyond the container
+# runtime's defaults. Dropping a capability that isn't held is a no-op, so this
+# works whether the container has --cap-add=NET_ADMIN or --privileged. (Keeping
+# a fixed list with "-all,+..." would fail where a listed capability, such as
+# mknod on Podman, isn't granted.)
+AGENT_DROPPED_CAPS = ",".join(
+    "-" + cap
+    for cap in (
+        "net_admin",
+        "net_raw",
+        "sys_admin",
+        "sys_module",
+        "sys_rawio",
+        "sys_ptrace",
+        "sys_boot",
+        "sys_time",
+        "sys_pacct",
+        "sys_nice",
+        "sys_resource",
+        "sys_tty_config",
+        "mac_admin",
+        "mac_override",
+        "syslog",
+        "dac_read_search",
+        "linux_immutable",
+        "ipc_lock",
+        "lease",
+        "wake_alarm",
+        "block_suspend",
+        "perfmon",
+        "bpf",
+        "checkpoint_restore",
+    )
+)
+
 
 def load_env_file(env_file):
     """Load environment variables from .env file.
@@ -871,20 +908,22 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
         # line. If no --model was provided, fall back to the MODEL/PATCHPAL_MODEL env var
         # (launch-agent-sandbox pattern).
         #
-        # SECURITY: Drop CAP_NET_ADMIN / CAP_NET_RAW before handing control to the
-        # agent. The container runs as root (UID 0) and keeps the capability that
-        # was used to build the iptables firewall. Without dropping it, an agent
-        # that can execute shell commands could simply run `iptables -F OUTPUT`
-        # (or `iptables -P OUTPUT ACCEPT`) and dismantle the very network
-        # restrictions that --restrict-network is supposed to enforce.
+        # SECURITY: Drop capabilities before handing control to the agent. The
+        # container runs as root (UID 0) and holds the privileges used to build the
+        # iptables firewall: CAP_NET_ADMIN, plus on rootless Podman everything
+        # --privileged grants (including CAP_SYS_ADMIN). Without dropping them, an
+        # agent that can execute shell commands could run `iptables -F OUTPUT` to
+        # dismantle the firewall, or `mount -o remount,rw` to make read-only mounts
+        # (e.g., ~/.aws) writable.
         #
-        # We drop the capabilities from BOTH the inheritable and bounding sets via
-        # setpriv. For a root process this also clears them from the effective and
-        # permitted sets, and removing them from the bounding set means they cannot
-        # be re-raised afterwards. The firewall rules remain in force, but the
-        # agent process can no longer modify netfilter. (setpriv ships with
-        # util-linux and is present in the sandbox image; if it is somehow missing
-        # we fall back to a plain exec and warn loudly.)
+        # We drop those capabilities (see AGENT_DROPPED_CAPS) from the inheritable
+        # and bounding sets via setpriv. For a root process this also clears them
+        # from the effective and permitted sets, and removing them from the
+        # bounding set means they cannot be re-raised.
+        # The firewall rules remain in force, but the agent can no longer modify
+        # netfilter or mounts. (setpriv ships with util-linux and is present in the
+        # sandbox image; if it is somehow missing we fall back to a plain exec and
+        # warn loudly.)
         if model_arg:
             # --model is already present in the pass-through args
             model_display = model_arg
@@ -899,12 +938,12 @@ echo "=== Starting PatchPal ==="
 echo "Model: {model_display}"
 echo ""
 if command -v setpriv >/dev/null 2>&1; then
-    echo "Dropping CAP_NET_ADMIN/CAP_NET_RAW before starting agent (firewall now tamper-resistant)"
-    exec setpriv --inh-caps -net_admin,-net_raw --bounding-set -net_admin,-net_raw \\
+    echo "Dropping extra capabilities before starting agent (firewall and mounts now tamper-resistant)"
+    exec setpriv --inh-caps {AGENT_DROPPED_CAPS} --bounding-set {AGENT_DROPPED_CAPS} \\
         {run_cmd}
 else
-    echo "⚠️  WARNING: setpriv not found - cannot drop network capabilities."
-    echo "⚠️  The agent runs as root and could tamper with the iptables firewall."
+    echo "⚠️  WARNING: setpriv not found - cannot drop capabilities."
+    echo "⚠️  The agent runs as root and could tamper with the iptables firewall and mounts."
     exec {run_cmd}
 fi
 """)
