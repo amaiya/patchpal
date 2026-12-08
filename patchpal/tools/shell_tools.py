@@ -152,6 +152,37 @@ def _writes_file(segment: str) -> bool:
     return False
 
 
+# Commands that can delete, move, or change a file named on their command line
+_FILE_CHANGING_COMMANDS = {
+    "rm", "mv", "cp", "truncate", "shred", "tee", "dd", "touch", "ln", "install",
+    "rsync", "chmod", "chown", "del", "erase", "move", "copy", "ren", "rename",
+}  # fmt: skip
+
+
+def _modifies_audit_log(cmd: str) -> bool:
+    """True if a command names audit.log and redirects output or uses a command
+    that changes files (rm, mv, truncate, sed -i, ...). Reading it (tail, grep) is fine.
+
+    This catches mistakes, not a determined agent: a command that never spells
+    out "audit.log" (audit.lo?, a variable, rm -r ~/.patchpal) isn't caught. The
+    file tools block writes to the log by its real path (see _check_not_audit_log).
+    """
+    if "audit.log" not in cmd:
+        return False
+    for segment in _split_shell_segments(cmd, honor_quotes=True):
+        if "audit.log" not in segment:
+            continue
+        if _writes_file(segment):
+            return True
+        tokens = segment.split()
+        names = {token.split("/")[-1].lower() for token in tokens}
+        if names & _FILE_CHANGING_COMMANDS:
+            return True
+        if names & {"sed", "perl"} and any(token.startswith("-i") for token in tokens):
+            return True
+    return False
+
+
 def _awk_runs_or_writes(tokens: List[str], segment: str) -> bool:
     """True if an awk command can run commands or write files.
 
@@ -652,6 +683,19 @@ def run_shell(cmd: str) -> str:
             except Exception:
                 pass  # Don't fail if audit logging fails
             raise ValueError(error_msg)
+
+    if _modifies_audit_log(cmd):
+        try:
+            from patchpal.tools.audit import log_action_blocked
+
+            log_action_blocked(
+                tool_name="run_shell",
+                description=f"Shell command: {cmd[:100]}",
+                reason="audit_log",
+            )
+        except Exception:
+            pass  # Don't fail if audit logging fails
+        raise ValueError(f"Blocked command that modifies the audit log: {cmd}")
 
     result = subprocess.run(
         cmd,

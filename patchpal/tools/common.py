@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import os
 import platform
+import re
 import shutil
 import subprocess
 from datetime import datetime
@@ -1030,6 +1031,41 @@ def _is_inside_patchpal_dir(path: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+# audit.log and its rotated backups (audit.log.1, audit.log.2, ...)
+_AUDIT_LOG_NAME = re.compile(r"audit\.log(\.\d+)?")
+
+
+def _is_audit_log(path: Path) -> bool:
+    """True if path is a PatchPal audit log (audit.log or a rotated backup)
+    anywhere under ~/.patchpal, for any repository."""
+    return _is_inside_patchpal_dir(path) and bool(_AUDIT_LOG_NAME.fullmatch(path.name))
+
+
+def _check_not_audit_log(path: str, p: Path) -> None:
+    """Block the file tools from writing or editing the audit log.
+
+    ~/.patchpal is otherwise always writable (for MEMORY.md), so without this
+    the agent could rewrite its own audit trail with write_file or edit_file.
+    Reading the log is still allowed.
+
+    Raises:
+        ValueError: If p is an audit log
+    """
+    if not _is_audit_log(p):
+        return
+    try:
+        from patchpal.tools.audit import log_action_blocked
+
+        log_action_blocked(
+            tool_name="file_access",
+            description=f"Write to audit log: {path}",
+            reason="audit_log",
+        )
+    except Exception:
+        pass  # Don't fail if audit logging fails
+    raise ValueError(f"Writing to the audit log is blocked: {path}")
 
 
 def _get_permission_pattern_for_path(path: str, resolved_path: Path) -> str:

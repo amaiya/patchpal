@@ -161,3 +161,78 @@ def test_full_shell_command_is_logged(audit_log, monkeypatch, tmp_path):
     entries = [json.loads(line.split(" - INFO - ", 1)[1]) for line in _lines(audit_log)]
     [execution] = [e for e in entries if e["event_type"] == "TOOL_EXECUTION"]
     assert execution["parameters"]["args"] == cmd
+
+
+@pytest.fixture
+def fake_home(tmp_path, monkeypatch):
+    """A temporary home with a ~/.patchpal audit log, and a repo outside it."""
+    home = tmp_path / "home"
+    log = home / ".patchpal" / "repos" / "x" / "audit.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("original\n")
+    (log.parent / "audit.log.1").write_text("rotated\n")
+    (log.parent / "MEMORY.md").write_text("notes\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Path.home() on Windows
+    monkeypatch.setenv("PATCHPAL_REQUIRE_PERMISSION", "false")
+    common = importlib.import_module("patchpal.tools.common")
+    monkeypatch.setattr(common, "REPO_ROOT", repo)
+    monkeypatch.setattr(common, "_permission_manager", None)
+    return log
+
+
+@pytest.mark.parametrize("name", ["audit.log", "audit.log.1"])
+def test_file_tools_cannot_write_the_audit_log(fake_home, name):
+    file_writing = importlib.import_module("patchpal.tools.file_writing")
+    target = fake_home.parent / name
+    before = target.read_text()
+    with pytest.raises(ValueError, match="audit log is blocked"):
+        file_writing.write_file(str(target), "forged\n")
+    with pytest.raises(ValueError, match="audit log is blocked"):
+        file_writing.edit_file(str(target), before.strip(), "forged")
+    assert target.read_text() == before
+
+
+def test_file_tools_can_still_read_the_audit_log_and_write_memory(fake_home):
+    file_reading = importlib.import_module("patchpal.tools.file_reading")
+    file_writing = importlib.import_module("patchpal.tools.file_writing")
+    assert "original" in file_reading.read_file(str(fake_home))
+    memory = fake_home.parent / "MEMORY.md"
+    file_writing.write_file(str(memory), "updated\n")
+    assert memory.read_text() == "updated\n"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "rm ~/.patchpal/repos/x/audit.log",
+        "rm -f audit.log.1",
+        "echo x >> audit.log",
+        "truncate -s0 audit.log",
+        "sed -i '5d' audit.log",
+        "mv audit.log /tmp/x",
+        "ls; rm audit.log",
+    ],
+)
+def test_shell_commands_that_modify_the_audit_log_are_blocked(fake_home, cmd):
+    shell_tools = importlib.import_module("patchpal.tools.shell_tools")
+    with pytest.raises(ValueError, match="modifies the audit log"):
+        shell_tools.run_shell(cmd)
+    assert fake_home.read_text() == "original\n"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "tail -5 audit.log",
+        "grep SESSION audit.log | head",
+        "wc -l audit.log",
+        "sed -n 1,5p audit.log",
+        "grep x audit.log 2>/dev/null",
+    ],
+)
+def test_shell_commands_that_read_the_audit_log_are_allowed(cmd):
+    shell_tools = importlib.import_module("patchpal.tools.shell_tools")
+    assert not shell_tools._modifies_audit_log(cmd)
