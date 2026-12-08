@@ -130,6 +130,7 @@ class PermissionManager:
             # Process info
             "ps",
             "top",
+            "pgrep",  # Lists matching PIDs only (pkill, which signals, isn't approved)
             # System info
             "uname",
             # ============================================================================

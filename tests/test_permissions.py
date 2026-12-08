@@ -402,6 +402,9 @@ def _ask(manager, cmd):
         # sleep is approved, but not what's chained after it
         "sleep 5; rm x",
         "sleep 5 && rm x",
+        # pgrep is approved, but pkill (which signals processes) isn't
+        "pkill -f pytest",
+        "pgrep -f pytest; pkill -f pytest",
         # Multi-word patterns match whole words only
         "git statusx",
     ],
@@ -430,6 +433,8 @@ def test_chained_commands_need_approval(cmd, tmp_path):
         "sleep 5",
         "sleep 2 && tail -5 log.txt",
         "timeout 10 sleep 5",
+        "pgrep -f pytest",
+        "pgrep -a python | head -5",
     ],
 )
 def test_harmless_chains_still_auto_approved(cmd, tmp_path, monkeypatch):
