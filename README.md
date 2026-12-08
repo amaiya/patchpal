@@ -11,8 +11,13 @@
 **Batteries-included, or lightweight when you need it.** Out of the box, PatchPal includes [built-in tools](https://amaiya.github.io/patchpal/features/tools/) for file editing, shell commands, code analysis, web search, browser automation, and task planning. It also supports skills, MCP, and autopilot, and installs as a single Python package. For local or small-context models, [TinyAgent](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) automatically slims down to five core tools plus optional web tools, with a compact system prompt, handoff compaction, and selective file reading. On larger windows, `PATCHPAL_MINIMAL_TOOLS=true` gives a similar reduced toolset.
 
 **Key Features**
-- [Local Models](https://amaiya.github.io/patchpal/models/local-models/) with [small-context-window support](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) (TinyAgent) and [ReAct mode](https://amaiya.github.io/patchpal/models/local-models/#react-mode-for-models-without-function-calling)
+- [Local Models](https://amaiya.github.io/patchpal/models/local-models/) with [small-context-window support](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent) (TinyAgent)
 - [Sandbox Mode](https://amaiya.github.io/patchpal/usage/sandbox/) for secure container isolation with network restrictions on Linux, macOS, and Windows
+  - **Isolation:** runs in an OCI-compliant container (Podman or Docker, rootless Podman preferred), not on the host OS. Only the working directory and explicitly mounted folders are visible to the agent
+  - **Network egress control:** `--restrict-network` denies all outbound traffic by default, except to the configured model endpoint (e.g., AWS Bedrock GovCloud). The firewall is set up before the agent starts, and the agent can't change it
+  - **Credential protection:** `.env` files and credential files are blocked from the agent. Works with short-lived tokens (e.g., AWS SSO profiles, mounted read-only)
+  - **Human-in-the-loop:** in interactive mode, shell commands and file changes need approval before they run. If your regulations don't require it, turn this off with `PATCHPAL_REQUIRE_PERMISSION=false` (autopilot turns it off automatically). Privilege escalation (`sudo`, `su`, `runas`) and dangerous patterns (e.g., `rm -rf /`) are blocked either way
+  - **Audit logging:** structured JSON logs with session IDs, timestamps, user identity, prompts, proposed actions with parameters, approve/reject decisions, and outcomes. Entries are hash-chained (SHA-256), so tampering can be detected
 - [Python SDK](https://amaiya.github.io/patchpal/usage/python-api/) for flexibility and extensibility
 - [Terminal Interface](https://amaiya.github.io/patchpal/usage/interactive/) for interactive development
 - [Built-in](https://amaiya.github.io/patchpal/features/tools/) and [Custom Tools](https://amaiya.github.io/patchpal/features/custom-tools/)
@@ -119,7 +124,7 @@ patchpal
 **Tip for Local Models:** Local models (i.e., models served by Ollama or vLLM) work best with these settings:
 - **Always:** set `PATCHPAL_CONTEXT_LIMIT` to your served window (e.g., `32768` to match `OLLAMA_CONTEXT_LENGTH=32768`, or `16384` on resource-constrained machines). PatchPal can't detect it from the server. At 64K or less, PatchPal uses [TinyAgent](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent), which includes minimal tools plus small-window compaction and reading.
 - **Model with function calling, window over 64K:** `PATCHPAL_MINIMAL_TOOLS=true` limits tools to `read_file`, `read_lines`, `write_file`, `edit_file`, `run_shell`, reducing tool confusion.
-- **Model without function calling:** `PATCHPAL_REACT_MODE=true` enables text-based tool invocation (see [ReAct mode docs](https://amaiya.github.io/patchpal/models/local-models/#react-mode-for-models-without-function-calling)).
+- **Fallback if tool calls fail** (no native function calling, or the server lacks a tool-call parser): `PATCHPAL_REACT_MODE=true` enables text-based tool invocation (see [ReAct mode docs](https://amaiya.github.io/patchpal/models/local-models/#react-mode-for-models-without-function-calling)).
 - **Ollama:** `PATCHPAL_STREAM_OUTPUT=false` was a workaround for [unreliable streamed tool calls](https://github.com/openclaw/openclaw/issues/5769). PatchPal now handles Ollama's streamed tool calls correctly, so this may no longer be needed; try it if tool calls still fail.
 - **Offline:** `PATCHPAL_ENABLE_WEB=false` disables web tools.
 
