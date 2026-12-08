@@ -18,6 +18,7 @@ Most recent releases are shown at the top. Each release shows:
 
 ### fixed:
 - Fixed the audit log user being `unknown` in `patchpal-sandbox`.
+- Fixed the agent being able to remount read-only mounts (e.g., `~/.aws`) as writable in `patchpal-sandbox --restrict-network` on rootless Podman.
 
 
 ## 1.0.3 (2026-12-02)

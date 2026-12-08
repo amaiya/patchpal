@@ -371,25 +371,27 @@ For maximum security:
 - Use restrictive IAM policies (minimum required permissions)
 - Monitor AWS CloudTrail for unexpected API calls
 
-#### Firewall tamper-resistance
+#### Firewall and mount tamper-resistance
 
 The agent process runs as `root` inside the container. Setting up the iptables
-firewall requires network-admin privileges (`CAP_NET_ADMIN`), and if the agent
-retained that privilege it could simply flush the firewall (`iptables -F OUTPUT`)
-and bypass `--restrict-network`.
+firewall requires network-admin privileges (`CAP_NET_ADMIN`). If the agent
+kept that privilege, it could flush the firewall (`iptables -F OUTPUT`) and
+bypass `--restrict-network`.
 
-To prevent this, the sandbox configures the firewall **first** (as root with the
-required capability) and then **permanently drops `CAP_NET_ADMIN`/`CAP_NET_RAW`**
-(via `setpriv`) before launching the agent. The capabilities are removed from the
-inheritable and bounding sets so they cannot be re-raised. The firewall rules stay
-in force for the whole session, but the agent can no longer modify netfilter — so
-the network restrictions are enforced, not merely advisory.
+To prevent this, the sandbox configures the firewall **first** and then
+**permanently drops** `CAP_NET_ADMIN`, `CAP_SYS_ADMIN`, and other administrative
+capabilities (via `setpriv`) before launching the agent. They're removed from the
+inheritable and bounding sets, so they can't be raised again. The firewall rules
+stay in force for the whole session, but the agent can't change them, and it
+can't unmount or remount filesystems either (for example, to make the read-only
+`~/.aws` mount writable). The agent keeps the container's standard capabilities,
+so tools like git and pip work as usual.
 
 > **Note on rootless Podman**: granting `CAP_NET_ADMIN` to a rootless container is
-> not always sufficient to run iptables, so the sandbox falls back to `--privileged`
-> for the brief firewall-setup phase. Those elevated privileges are only held while
-> the (sandbox-controlled) setup script runs; they are dropped before any agent code
-> executes. On Docker/rootful Podman, only `--cap-add=NET_ADMIN` is used.
+> not always sufficient to run iptables, so the sandbox runs the container with
+> `--privileged`. The extra capabilities this grants are dropped along with
+> `CAP_NET_ADMIN` before any agent code runs. On Docker and rootful Podman, only
+> `--cap-add=NET_ADMIN` is used.
 
 ## Advanced Options
 
