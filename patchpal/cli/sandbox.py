@@ -11,6 +11,7 @@ Usage:
 """
 
 import argparse
+import getpass
 import os
 import re
 import shutil
@@ -620,6 +621,18 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
         container_args.extend(["-v", volume])
     for env_var in getattr(sandbox_args, "env", []) or []:
         container_args.extend(["-e", env_var])
+
+    # Record the host user in the audit log. The container runs as root with no
+    # USER set, so the log would otherwise say "unknown". A -e PATCHPAL_AUDIT_USER
+    # or an exported PATCHPAL_AUDIT_USER (forwarded below) takes precedence.
+    user_env = [e.split("=", 1)[0] for e in getattr(sandbox_args, "env", []) or []]
+    if "PATCHPAL_AUDIT_USER" not in user_env and not os.environ.get("PATCHPAL_AUDIT_USER"):
+        try:
+            host_user = getpass.getuser()
+        except Exception:
+            host_user = None
+        if host_user:
+            container_args.extend(["-e", f"PATCHPAL_AUDIT_USER={host_user}"])
 
     # Pass through environment variables.
     # WITHOUT --env-file: pass through matching vars from the full host environment.

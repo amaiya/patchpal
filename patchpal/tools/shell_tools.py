@@ -610,7 +610,9 @@ def run_shell(cmd: str) -> str:
     if not _get_permission_manager().request_shell_permission(cmd, parse_shell_command(cmd)):
         return "Operation cancelled by user."
 
-    _operation_limiter.check_limit(f"run_shell({cmd[:50]}...)")
+    # Pass the full command so the audit log records it (shortened there only
+    # if PATCHPAL_AUDIT_LOG_FULL isn't set)
+    _operation_limiter.check_limit(f"run_shell({cmd})")
 
     # Check for dangerous tokens (privilege escalation commands)
     # Token-based matching: splits command and checks each token

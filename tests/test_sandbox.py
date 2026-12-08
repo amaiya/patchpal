@@ -144,3 +144,25 @@ def test_local_server_endpoints_reach_the_container(monkeypatch, var, value):
     ):
         args, _ = sandbox.build_container_args(_SandboxArgs(), ["--model", "x"])
     assert f"{var}={value}" in args
+
+
+def _audit_user_args(monkeypatch, env=()):
+    monkeypatch.delenv("PATCHPAL_AUDIT_USER", raising=False)
+    sandbox_args = _SandboxArgs()
+    sandbox_args.env = list(env)
+    with (
+        mock.patch.object(sandbox, "detect_runtime", return_value="podman"),
+        mock.patch.object(sandbox, "ensure_podman_machine"),
+        mock.patch.object(sandbox.getpass, "getuser", return_value="alice"),
+    ):
+        args, _ = sandbox.build_container_args(sandbox_args, ["--model", "x"])
+    return [a for a in args if a.startswith("PATCHPAL_AUDIT_USER=")]
+
+
+def test_host_user_is_passed_for_the_audit_log(monkeypatch):
+    """The container runs as root with no USER, so the audit log needs the host user."""
+    assert _audit_user_args(monkeypatch) == ["PATCHPAL_AUDIT_USER=alice"]
+
+
+def test_explicit_audit_user_is_not_overridden(monkeypatch):
+    assert _audit_user_args(monkeypatch, ["PATCHPAL_AUDIT_USER=bob"]) == ["PATCHPAL_AUDIT_USER=bob"]
