@@ -109,7 +109,7 @@ Format:
 
 ## Regulated Environments
 
-This section covers credential protection, human-in-the-loop approvals, and audit logging in more detail, including where each control stops. For container isolation and network egress control, see [Sandbox Mode](usage/sandbox.md) and its [Network Restrictions](usage/sandbox.md#network-restrictions) section.
+This section covers credential protection, human-in-the-loop approvals, and audit logging in more detail. For container isolation and network egress control, see [Sandbox Mode](usage/sandbox.md) and its [Network Restrictions](usage/sandbox.md#network-restrictions) section.
 
 ### Credential Protection
 
@@ -171,16 +171,20 @@ Each session is reported with one of these statuses:
 - `broken`: an entry was edited or removed, or the start of the session was deleted by log rotation.
 - `incomplete`: the chain is intact but doesn't end with `SESSION_END`. Entries were removed from the end, the process was killed before it could log the end, or the session is still running. Sessions logged by older PatchPal versions, which didn't always log `SESSION_END`, are often reported this way.
 
-The audit log has these limits:
+### Tips
 
-- **Tampering is detected, not prevented.** Removing a whole session isn't detected. The hashes use no secret key, so anyone who can write to the file can also rebuild a valid chain.
-- **The agent can write to the log in the sandbox.** `patchpal-sandbox` mounts `~/.patchpal` into the container with write access, and the agent runs as root inside it. To keep logs out of the agent's reach, send them to a separate log store.
-- **The user name isn't verified.** It comes from an environment variable.
-- **Some lines aren't hash-chained.** Session statistics (LLM calls, tokens, cost) at exit and warnings such as failed backups are logged as plain text. Logs from older PatchPal versions are entirely plain text. `verify_audit_log` skips these lines.
+!!! tip "Turn on network isolation"
+    Start the sandbox with `--restrict-network` to block all outbound traffic
+    except the model endpoint (see
+    [Network Restrictions](usage/sandbox.md#network-restrictions)). It also
+    turns off the web tools. Without the sandbox, set `PATCHPAL_ENABLE_WEB=false`
+    to turn them off.
 
-### Other Limits
-
-- **Network isolation must be turned on.** Without `--restrict-network`, the sandbox allows all outbound traffic. Web tools are on unless `PATCHPAL_ENABLE_WEB=false` is set.
-- **Reads aren't limited to the repository.** The agent can read any file it can see. In the sandbox, that's the working directory and anything else mounted into the container.
+!!! tip "Limit reads outside the sandbox"
+    This is only needed when you run PatchPal without the sandbox, since the
+    container already limits reads to what's mounted. Set
+    `PATCHPAL_RESTRICT_TO_REPO=true` to keep the file tools inside the
+    repository (it's on by default in [autopilot](usage/autopilot.md)). Shell
+    commands can still read outside it, so keep approvals on.
 
 <!--**Test coverage:** 131 tests including 38 dedicated security tests and 11 skills tests-->
