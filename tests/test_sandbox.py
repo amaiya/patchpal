@@ -206,6 +206,7 @@ def _image_available():
     return result.returncode == 0
 
 
+@pytest.mark.container
 @pytest.mark.skipif(not _image_available(), reason="requires podman and the sandbox image")
 @pytest.mark.parametrize("mode", ["--cap-add=NET_ADMIN", "--privileged"])
 def test_dropped_capabilities_in_container(mode, tmp_path):

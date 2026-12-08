@@ -96,6 +96,11 @@ addopts = [
     "-v",
     "--strict-markers",
     "--tb=short",
+    # Skip tests that start real containers (run them with: pytest -m container)
+    "-m", "not container",
+]
+markers = [
+    "container: starts real Podman containers from the sandbox image (slow; run with -m container)",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",
