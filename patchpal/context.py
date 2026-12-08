@@ -327,10 +327,51 @@ Be brief: stay under {max_words} words. Do not repeat the request or this prompt
         self.context_limit = int(limit)
         self.output_reserve = self._compute_output_reserve(self.context_limit)
 
+    # Providers that skip the litellm lookup and use the table and fallbacks instead:
+    # - ollama, huggingface, lemonade: litellm's lookup makes a network call (local server
+    #   or huggingface.co), which could block or fail on air-gapped setups.
+    # - vllm, hosted_vllm, lm_studio, llamafile, openai_like, xinference: always self-hosted.
+    #   The window is set by the server (e.g. vLLM's --max-model-len), so litellm's limit for
+    #   the official model could be wrong. Set PATCHPAL_CONTEXT_LIMIT to match the server.
+    # openai/ is not skipped, even with OPENAI_API_BASE set: it may be a proxy serving real
+    # OpenAI models. Local model names under openai/ aren't in litellm's data, so they fall
+    # through to the table and fallbacks anyway.
+    _SKIP_LITELLM_PREFIXES = (
+        "ollama/",
+        "ollama_chat/",
+        "huggingface/",
+        "lemonade/",
+        "vllm/",
+        "hosted_vllm/",
+        "lm_studio/",
+        "llamafile/",
+        "openai_like/",
+        "xinference/",
+    )
+
+    def _get_litellm_context_limit(self) -> int | None:
+        """Get the model's input token limit from litellm's model data.
+
+        Returns:
+            The limit in tokens, or None if litellm doesn't know the model
+        """
+        if self.model_id.lower().startswith(self._SKIP_LITELLM_PREFIXES):
+            return None
+        try:
+            import litellm
+
+            max_input = litellm.get_model_info(self.model_id).get("max_input_tokens")
+        except Exception:
+            return None  # Unknown model, or litellm not available
+        if isinstance(max_input, (int, float)) and max_input > 0:
+            return int(max_input)
+        return None
+
     def _get_context_limit(self) -> int:
         """Get context limit for model.
 
-        Can be overridden with PATCHPAL_CONTEXT_LIMIT env var for testing.
+        Order: PATCHPAL_CONTEXT_LIMIT override, then litellm's model data,
+        then the MODEL_LIMITS table, then model-family fallbacks, then 128K.
 
         Returns:
             Context window size in tokens
@@ -343,8 +384,14 @@ Be brief: stay under {max_words} words. Do not repeat the request or this prompt
             except ValueError:
                 pass  # Fall through to normal detection
 
+        # Prefer litellm's model data, which knows new models without a table update
+        litellm_limit = self._get_litellm_context_limit()
+        if litellm_limit:
+            return litellm_limit
+
         model_lower = self.model_id.lower()
 
+        # Fall back to the hard-coded table for models litellm doesn't know
         # Try exact matches first (longest first to match more specific models)
         # Sort keys by length descending to match "gpt-5.1" before "gpt-5"
         for key in sorted(self.MODEL_LIMITS.keys(), key=len, reverse=True):

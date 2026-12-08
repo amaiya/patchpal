@@ -48,6 +48,22 @@ Context Window Status
 
 The system ensures you can work for extended periods without hitting context limits.
 
+### How the Context Limit Is Chosen
+
+PatchPal sets the context limit once at startup, using the first of these that applies:
+
+1. `PATCHPAL_CONTEXT_LIMIT`, if set
+2. litellm's model data (`max_input_tokens`)
+3. PatchPal's built-in table of known models
+4. A fallback for the model family (e.g., any `claude` model gets 200K)
+5. 128K
+
+**Local and self-hosted providers** (`ollama/`, `ollama_chat/`, `vllm/`, `hosted_vllm/`, `lm_studio/`, `llamafile/`, `openai_like/`, `xinference/`, `huggingface/`, `lemonade/`) skip step 2, because their window is set by the server. `openai/` models on a local server (`OPENAI_API_BASE`) use step 2 only if litellm recognizes the model name, which is rare. Otherwise they also fall through to step 3. To match a local server's real window, set `PATCHPAL_CONTEXT_LIMIT` (see [Local models](#small-context-windows-tinyagent)).
+
+**Bedrock application inference profile ARNs** don't include a model name. At startup, PatchPal asks AWS which model the profile uses and replaces the limit with litellm's limit for that model. If that fails, the limit stays at 128K. Check `/status` to see which limit is in use.
+
+In `/status`, "(model default)" means `PATCHPAL_CONTEXT_LIMIT` isn't set. It doesn't say which of the steps above set the limit.
+
 ## Commands
 
 ```bash
@@ -106,7 +122,7 @@ The `/status` command shows cumulative token usage:
 See the [Configuration](https://github.com/amaiya/patchpal?tab=readme-ov-file#configuration) section for context management settings including:
 - `PATCHPAL_DISABLE_AUTOCOMPACT` - Disable auto-compaction
 - `PATCHPAL_COMPACT_THRESHOLD` - Adjust compaction threshold
-- `PATCHPAL_CONTEXT_LIMIT` - Override context limit (for testing, or to match a local server's window size; see [Small Context Windows](#small-context-windows-tinyagent))
+- `PATCHPAL_CONTEXT_LIMIT` - Override context limit (for testing, or to match a local server's window size; see [How the Context Limit Is Chosen](#how-the-context-limit-is-chosen) and [Small Context Windows](#small-context-windows-tinyagent))
 - `PATCHPAL_PROACTIVE_PRUNING` - Prune tool outputs proactively after calls (default: true, uses smart summarization)
 - `PATCHPAL_PRUNE_PROTECT` / `PATCHPAL_PRUNE_MINIMUM` - Pruning controls
 
@@ -164,7 +180,7 @@ Models with small context windows (64K tokens or less, e.g. many local models) u
 - `PATCHPAL_TINY_MODE=true` forces it on and `PATCHPAL_TINY_MODE=false` forces it off, whatever the context size
 
 !!! note "Local models"
-    PatchPal detects context limits from the model name, not from the server, so it can't see `OLLAMA_CONTEXT_LENGTH` or vLLM's `--max-model-len`. Most local models (Qwen, Llama, GLM, etc.) are detected as 128K or more. Set `PATCHPAL_CONTEXT_LIMIT` to the window size you're actually serving (e.g., `export PATCHPAL_CONTEXT_LIMIT=32768` to match `OLLAMA_CONTEXT_LENGTH=32768`). That makes compaction trigger at the right point and selects TinyAgent for windows of 64K or less.
+    PatchPal detects context limits from the model name (and litellm's model data), not from the server, so it can't see `OLLAMA_CONTEXT_LENGTH` or vLLM's `--max-model-len`. Most local models (Qwen, Llama, GLM, etc.) are detected as 128K or more. Set `PATCHPAL_CONTEXT_LIMIT` to the window size you're actually serving (e.g., `export PATCHPAL_CONTEXT_LIMIT=32768` to match `OLLAMA_CONTEXT_LENGTH=32768`). That makes compaction trigger at the right point and selects TinyAgent for windows of 64K or less.
 
     Choose a window that still shows 100% GPU in `ollama ps`. Some models' memory grows quickly with the window (Qwen3.5 4B spills to the CPU above about 32K on a 6GB GPU), and even models that fit a long window generate much more slowly once it fills.
 
