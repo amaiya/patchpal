@@ -16,11 +16,8 @@ description: "PatchPal is a Python-native AI coding and automation agent for loc
 **Key Features**
 
 - [Local Models](models/local-models.md) with [small-context-window support](context-management.md#small-context-windows-tinyagent) (TinyAgent)
-- [Sandbox Mode](usage/sandbox.md) for secure container isolation on Linux, macOS, and Windows, with:
-    - [Network egress control](usage/sandbox.md#network-restrictions) (deny-by-default, model endpoint only)
-    - [Credential protection](safety.md#credential-protection) and [short-lived token support](usage/sandbox.md#aws-bedrock-with-sso-adfs)
-    - [Human-in-the-loop approvals](safety.md#human-in-the-loop-approvals) (on by default, can be turned off)
-    - [Tamper-evident audit logging](safety.md#audit-logging)
+- [Sandbox Mode](usage/sandbox.md) for secure container isolation with [deny-by-default network egress](usage/sandbox.md#network-restrictions) on Linux, macOS, and Windows
+- [Regulated-environment controls](safety.md#regulated-environments): human-in-the-loop approvals (can be turned off), credential protection, and tamper-evident audit logging
 - [Python SDK](usage/python-api.md) for flexibility and extensibility
 - [Terminal Interface](usage/interactive.md) for interactive development
 - [Built-in](features/tools.md) and [Custom Tools](features/custom-tools.md)
