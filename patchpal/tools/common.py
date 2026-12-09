@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import os
 import platform
+import re
 import shutil
 import subprocess
 from datetime import datetime
@@ -225,6 +226,9 @@ The agent reads this file at session start to understand your project context.
 
 """
 
+# Instructions files from other agents, loaded when MEMORY.md has no content
+INSTRUCTIONS_FALLBACK_FILES = ("AGENTS.md", "CLAUDE.md")
+
 
 # Create patchpal directory structure in home directory
 # Format: ~/.patchpal/repos/<repo-name>/
@@ -245,11 +249,11 @@ def _get_patchpal_dir() -> Path:
 
 
 def _ensure_memory_file() -> Path:
-    """Ensure MEMORY.md file exists, creating it from template if needed.
+    """Return the MEMORY.md path to use (the file is not created).
 
     Priority order:
     1. Repo root: MEMORY.md (if it exists, use it)
-    2. PatchPal dir: ~/.patchpal/repos/<repo-name>/MEMORY.md (default location)
+    2. PatchPal dir: ~/.patchpal/repos/<repo-name>/MEMORY.md
 
     This allows users to keep MEMORY.md in the repository (e.g., for version control)
     while maintaining backward compatibility with the home directory location.
@@ -257,22 +261,21 @@ def _ensure_memory_file() -> Path:
     Returns:
         Path to the MEMORY.md file (either repo root or patchpal dir)
     """
-    # Check repo root first (new alternative location)
     repo_memory_path = REPO_ROOT / "MEMORY.md"
     if repo_memory_path.exists():
         return repo_memory_path
 
-    # Fall back to patchpal directory (default location)
-    memory_path = PATCHPAL_DIR / "MEMORY.md"
+    return PATCHPAL_DIR / "MEMORY.md"
 
-    if not memory_path.exists():
-        try:
-            memory_path.write_text(MEMORY_TEMPLATE, encoding="utf-8")
-        except Exception as e:
-            # If we can't create the file, log but don't fail
-            audit_logger.warning(f"Failed to create MEMORY.md: {e}")
 
-    return memory_path
+def _has_user_content(text: str) -> bool:
+    """Return True if text has anything beyond the (possibly present) MEMORY_TEMPLATE.
+
+    Whitespace is ignored, so a template with blank lines added or removed is still empty.
+    """
+    normalized = " ".join(text.split())
+    template = " ".join(MEMORY_TEMPLATE.split())
+    return bool(normalized.replace(template, "", 1).strip())
 
 
 PATCHPAL_DIR = _get_patchpal_dir()
@@ -284,9 +287,13 @@ MEMORY_FILE = _ensure_memory_file()
 def get_memory_info() -> dict:
     """Get memory file information for display to agent.
 
+    Uses MEMORY.md (repo root, then ~/.patchpal/repos/<repo-name>/). If it has no
+    user content, falls back to AGENTS.md, then CLAUDE.md, in the repo root.
+
     Returns:
         dict with keys:
         - path: Path to memory file
+        - name: File name (e.g., "MEMORY.md" or "AGENTS.md")
         - exists: bool
         - is_in_repo: bool (True if in repository root)
         - has_content: bool (True if has user content beyond template)
@@ -295,15 +302,13 @@ def get_memory_info() -> dict:
     """
     info = {
         "path": MEMORY_FILE,
+        "name": MEMORY_FILE.name,
         "exists": MEMORY_FILE.exists(),
         "is_in_repo": False,
         "has_content": False,
         "content": "",
         "location_note": "",
     }
-
-    if not info["exists"]:
-        return info
 
     # Check if in repo
     try:
@@ -313,21 +318,45 @@ def get_memory_info() -> dict:
     except ValueError:
         info["location_note"] = f"at {MEMORY_FILE}"
 
-    # Read content
-    try:
-        info["content"] = MEMORY_FILE.read_text(encoding="utf-8")
+    # Read content (a missing file has no content and falls through to AGENTS.md/CLAUDE.md)
+    if info["exists"]:
+        try:
+            info["content"] = MEMORY_FILE.read_text(encoding="utf-8")
+            info["has_content"] = _has_user_content(info["content"])
+        except Exception:
+            pass
 
-        # Check for user content after "---" separator
-        if "---" in info["content"]:
-            parts = info["content"].split("---", 1)
-            if len(parts) > 1:
-                user_content = parts[1].strip()
-                if user_content and len(user_content) > 10:
-                    info["has_content"] = True
-    except Exception:
-        pass
+    # No MEMORY.md content: fall back to instructions files shared with other agents
+    if not info["has_content"]:
+        fallback = _find_instructions_file()
+        if fallback is not None:
+            try:
+                content = fallback.read_text(encoding="utf-8")
+            except Exception:
+                content = ""
+            if content.strip():
+                info.update(
+                    {
+                        "path": fallback,
+                        "name": fallback.name,
+                        "exists": True,
+                        "is_in_repo": True,
+                        "has_content": True,
+                        "content": content,
+                        "location_note": "in repository root",
+                    }
+                )
 
     return info
+
+
+def _find_instructions_file() -> Optional[Path]:
+    """Return the first INSTRUCTIONS_FALLBACK_FILES file found in the repo root."""
+    for name in INSTRUCTIONS_FALLBACK_FILES:
+        path = REPO_ROOT / name
+        if path.is_file():
+            return path
+    return None
 
 
 # Permission manager
@@ -1002,6 +1031,96 @@ def _is_inside_patchpal_dir(path: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+# audit.log and its rotated backups (audit.log.1, audit.log.2, ...)
+_AUDIT_LOG_NAME = re.compile(r"audit\.log(\.\d+)?")
+
+# Paths PatchPal runs or loads when a session starts, relative to ~/.patchpal
+# and to a repository's .patchpal/: custom tools are imported, MCP servers are
+# started, and skills are read as prompts
+_STARTUP_DIRS = ("tools", "skills")
+_STARTUP_FILES = ("mcp-config.json",)
+
+
+def _is_audit_log(path: Path) -> bool:
+    """True if path is a PatchPal audit log (audit.log or a rotated backup)
+    anywhere under ~/.patchpal, for any repository."""
+    return _is_inside_patchpal_dir(path) and bool(_AUDIT_LOG_NAME.fullmatch(path.name))
+
+
+def _check_not_audit_log(path: str, p: Path) -> None:
+    """Block the file tools from writing or editing the audit log.
+
+    ~/.patchpal is otherwise always writable (for MEMORY.md), so without this
+    the agent could rewrite its own audit trail with write_file or edit_file.
+    Reading the log is still allowed.
+
+    Raises:
+        ValueError: If p is an audit log
+    """
+    if not _is_audit_log(p):
+        return
+    try:
+        from patchpal.tools.audit import log_action_blocked
+
+        log_action_blocked(
+            tool_name="file_access",
+            description=f"Write to audit log: {path}",
+            reason="audit_log",
+        )
+    except Exception:
+        pass  # Don't fail if audit logging fails
+    raise ValueError(f"Writing to the audit log is blocked: {path}")
+
+
+def _is_startup_path(path: Path) -> bool:
+    """True if path is something PatchPal runs or loads when a session starts:
+    a file in tools/ or skills/, or mcp-config.json, under ~/.patchpal or the
+    repository's .patchpal/."""
+    roots = [Path.home() / ".patchpal", REPO_ROOT / ".patchpal"]
+    for root in roots:
+        try:
+            parts = path.relative_to(root.resolve()).parts
+        except (ValueError, OSError):
+            continue
+        if not parts:
+            continue
+        if parts[0] in _STARTUP_DIRS:
+            return True
+        if len(parts) == 1 and parts[0] in _STARTUP_FILES:
+            return True
+    return False
+
+
+def _check_not_startup_path(path: str, p: Path) -> None:
+    """Block the file tools from writing code that PatchPal runs at startup.
+
+    A custom tool in ~/.patchpal/tools/ (or the repository's .patchpal/tools/) is
+    imported when the next session starts, with no prompt, so a tool planted by
+    the agent would run outside any approval. The same goes for MCP server
+    commands in mcp-config.json. Skills are prompts, not code, but are blocked
+    too. Reading these paths is still allowed.
+
+    Raises:
+        ValueError: If p is a startup path
+    """
+    if not _is_startup_path(p):
+        return
+    try:
+        from patchpal.tools.audit import log_action_blocked
+
+        log_action_blocked(
+            tool_name="file_access",
+            description=f"Write to startup path: {path}",
+            reason="startup_path",
+        )
+    except Exception:
+        pass  # Don't fail if audit logging fails
+    raise ValueError(
+        f"Writing to PatchPal's custom tools, skills, or MCP config is blocked: {path}\n"
+        f"Add or change these yourself, outside PatchPal"
+    )
 
 
 def _get_permission_pattern_for_path(path: str, resolved_path: Path) -> str:

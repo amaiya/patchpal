@@ -9,6 +9,8 @@ from patchpal.tools import common
 from patchpal.tools.common import (
     _backup_file,
     _check_git_status,
+    _check_not_audit_log,
+    _check_not_startup_path,
     _check_path,
     _format_colored_diff,
     _get_permission_manager,
@@ -196,6 +198,8 @@ def write_file(path: str, content: str) -> str:
         )
 
     p = _check_path(path, must_exist=False)
+    _check_not_audit_log(path, p)
+    _check_not_startup_path(path, p)
 
     # Check size of new content
     new_size = len(content.encode("utf-8"))
@@ -307,6 +311,8 @@ def edit_file(path: str, old_string: str, new_string: str) -> str:
         )
 
     p = _check_path(path, must_exist=True)
+    _check_not_audit_log(path, p)
+    _check_not_startup_path(path, p)
 
     # Read current content
     try:

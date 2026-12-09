@@ -6,12 +6,16 @@ PatchPal can be configured through `PATCHPAL_*` environment variables to customi
 
 ```bash
 export PATCHPAL_MODEL=openai/gpt-5.2          # Override default model
-# Priority: CLI arg > PATCHPAL_MODEL env var > default (anthropic/claude-sonnet-4-5)
+# Priority: CLI arg > PATCHPAL_MODEL env var > default (anthropic/claude-sonnet-5-5)
 
 # Extra LiteLLM parameters (JSON format)
 export PATCHPAL_LITELLM_KWARGS='{"reasoning_effort": "high", "temperature": 0.7}'
 # Use for: reasoning models (gpt-oss, deepseek-reasoner), temperature, max_tokens, etc.
 # See: https://docs.litellm.ai/docs/completion/input
+
+# Turn off thinking for Ollama reasoning models (e.g., LFM, Qwen3); sent to Ollama as think=false.
+# Must be exactly "none" ("low"/"medium" keep it on). gpt-oss can't turn it off (use "low").
+export PATCHPAL_LITELLM_KWARGS='{"reasoning_effort": "none"}'
 
 # AWS GovCloud Bedrock example (static access keys)
 export PATCHPAL_LITELLM_KWARGS='{"aws_region_name": "fill in", "aws_bedrock_runtime_endpoint": "fill in", "aws_access_key_id": "fill in", "aws_secret_access_key": "fill in"}'
@@ -175,6 +179,7 @@ export PATCHPAL_MAX_OUTPUT_LINES=500         # Max lines of shell output (defaul
 # Logging & Auditing
 export PATCHPAL_AUDIT_LOG=false              # Log operations to ~/.patchpal/repos/<repo-name>/audit.log (default: true)
 export PATCHPAL_AUDIT_LOG_FULL=true          # Log prompts and responses in full, without truncation (default: false)
+export PATCHPAL_AUDIT_USER=alice             # User name recorded in the audit log (default: USER/USERNAME/LOGNAME; set to the host user by patchpal-sandbox)
                                               # Also lifts the secondary length cap on logged tool parameters.
                                               # Note: tool parameters are still summarized at the call site (e.g.
                                               # commands/paths are abbreviated), so this does not capture complete
@@ -185,6 +190,9 @@ export PATCHPAL_ENABLE_BACKUPS=true          # Auto-backup files before modifica
 export PATCHPAL_STREAM_OUTPUT=false          # Disable streaming progress indicator (default: true - enabled)
                                               # When enabled, shows animated spinner + token counter during LLM API calls
                                               # Helps detect when LLM is hanging vs. actively generating
+export PATCHPAL_SHOW_REASONING=true          # Print reasoning (thinking) text live, in dim text (default: false)
+                                              # For reasoning models (gpt-oss, Qwen3, LFM, etc.); requires streaming.
+                                              # Display only - PATCHPAL_CAPTURE_REASONING controls pass-back
 
 # Resource Limits
 export PATCHPAL_MAX_OPERATIONS=10000         # Max operations per session (default: 10000)
@@ -211,7 +219,8 @@ export PATCHPAL_DISABLE_AUTOCOMPACT=true     # Disable auto-compaction (default:
 export PATCHPAL_COMPACT_THRESHOLD=0.80       # Trigger compaction at % full (default: 0.80 = 80%)
 
 # Context Limits
-export PATCHPAL_CONTEXT_LIMIT=100000         # Override model's context limit (for testing)
+export PATCHPAL_CONTEXT_LIMIT=100000         # Override model's context limit (for testing, or to match
+                                              # a local server's window, e.g. OLLAMA_CONTEXT_LENGTH)
                                               # Leave unset to use model's actual capacity
 
 # Pruning Controls
@@ -219,7 +228,17 @@ export PATCHPAL_PROACTIVE_PRUNING=true       # Prune tool outputs after calls wh
                                               # Uses intelligent summarization to preserve context
 export PATCHPAL_PRUNE_PROTECT=40000          # Keep last N tokens of tool outputs (default: 40000)
 export PATCHPAL_PRUNE_MINIMUM=20000          # Minimum tokens to prune (default: 20000)
+
+# Small Context Windows (TinyAgent)
+export PATCHPAL_SMALL_CONTEXT_THRESHOLD=65536 # Use TinyAgent automatically for context windows <= N tokens
+                                              # (default: 65536; set to 0 to disable automatic selection)
+export PATCHPAL_TINY_MODE=true               # Force TinyAgent on (true) or off (false)
+                                              # Leave unset to choose automatically by context size
+export PATCHPAL_MAX_HANDOFFS_PER_TURN=5       # TinyAgent: stop a turn after N compactions without a
+                                              # new user message (default: 5; 0 = unlimited)
 ```
+
+See [Small Context Windows](context-management.md#small-context-windows-tinyagent) for details.
 
 ### MCP (Model Context Protocol) Integration
 
@@ -237,11 +256,14 @@ export PATCHPAL_ENABLE_MCP=false             # Disable MCP tool loading (default
 ```bash
 # Limit to Essential Tools Only
 export PATCHPAL_MINIMAL_TOOLS=true           # Enable minimal tools mode (default: false)
-                                              # Limits agent to 5 essential tools: read_file, edit_file, write_file, run_shell, grep
+                                              # Limits agent to 5 essential tools: read_file, read_lines, edit_file, write_file, run_shell
+                                              # (plus web_search and web_fetch if PATCHPAL_ENABLE_WEB=true)
                                               # Recommended for: local models <20B params, models that struggle with tool selection
                                               # Improves: decision speed (2-3s vs 10-30s), tool accuracy (~95% vs ~60%)
-                                              # Trade-off: No code_structure, web tools, TODO tools, etc.
+                                              # Trade-off: No code_structure, TODO tools, etc.
 ```
+
+For context windows of 64K or less, [TinyAgent](context-management.md#small-context-windows-tinyagent) uses this tool set by default.
 
 #### Limiting Available Tools (enabled_tools)
 
@@ -387,6 +409,12 @@ export PATCHPAL_SYSTEM_PROMPT=~/.patchpal/my_prompt.md  # Use custom system prom
                                                           # File can use template variables: {platform_info}, {web_usage}
                                                           # Useful for: custom behavior, team standards, domain-specific instructions
 ```
+
+How each agent uses it:
+
+- **Standard agent:** the file replaces the built-in system prompt.
+- **TinyAgent:** the file replaces the base prompt, and TinyAgent still adds its small-context section (working directory, reading guidance, tool output limits) after it. This applies whenever the CLI switches to TinyAgent automatically. See [Small Context Windows](context-management.md#small-context-windows-tinyagent).
+- **ReAct agent:** not affected; it always uses its built-in prompt. To customize it, pass `custom_instructions` from the Python API (see [ReAct Mode](models/local-models.md#react-mode-for-models-without-function-calling)).
 
 ### Configuration Examples
 

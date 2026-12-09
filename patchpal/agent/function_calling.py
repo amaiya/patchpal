@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 
 from patchpal.cli.streaming import stream_completion
-from patchpal.config import config
+from patchpal.config import DEFAULT_MODEL, config
 from patchpal.context import ContextManager
 from patchpal.tools.definitions import get_tools
 
@@ -187,11 +187,6 @@ Commands execute in Windows shell (CMD-compatible commands work in both CMD and 
 """
 else:  # Linux or macOS
     PLATFORM_INFO = f"""## Platform: {os_name} (Unix-like)
-When using run_shell, use Unix commands:
-- File operations: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `rmdir`
-- Search: `grep`, `find`, `which`
-- Path format: Forward slashes `/path/to/file.txt`
-- Chain commands with `&&` or `;`
 """
 
 # Build web tools description
@@ -207,14 +202,13 @@ def _get_current_datetime_message() -> str:
 
     Called dynamically on each LLM API call to ensure the date is always current.
 
-    Date granularity ONLY (no minute-resolution time): the datetime is sent as a
-    trailing system message after the conversation cache breakpoint, and any
-    change to that trailing suffix invalidates the most-recent prompt-cache write
-    on Bedrock/Anthropic. A minute-resolution clock changed the suffix on every
-    minute rollover, collapsing cache reads to the system-prefix floor on ~every
-    other turn. A date-only string changes at most once per day, so the suffix is
-    byte-identical across a session and the cache is not perturbed. Minute-level
-    precision is not needed for the agent's purposes.
+    Date granularity ONLY (no minute-resolution time): the date is appended to the
+    end of the system message, which is part of the cached prefix. Any change to it
+    invalidates the prompt cache on Bedrock/Anthropic, so a minute-resolution clock
+    would break caching on every minute rollover. A date-only string changes at
+    most once per day, so the system message stays byte-identical across a session
+    and the cache is not perturbed. Minute-level precision is not needed for the
+    agent's purposes.
 
     Returns:
         Formatted date string for injection into system messages
@@ -312,19 +306,63 @@ def _supports_prompt_caching(model_id: str) -> bool:
     return False
 
 
+def _invalid_arguments_message(tool_name: str) -> str:
+    """Return the tool result for a call whose arguments aren't valid JSON.
+
+    Small models often try to read several files with one read_file call (e.g., after
+    listing files with find), producing malformed arguments. Saying how to fix it, rather
+    than just that the JSON was invalid, stops them from retrying the same way.
+
+    Args:
+        tool_name: Name of the tool that was called
+
+    Returns:
+        Error message for the model
+    """
+    message = f"Error: Invalid JSON arguments for {tool_name}."
+    if tool_name in ("read_file", "read_lines"):
+        return (
+            f"{message} {tool_name} reads one file per call; to read several files, make a "
+            f"separate {tool_name} call for each (or use run_shell with grep/head)."
+        )
+    return f"{message} Arguments must be a single JSON object, with one tool call per action."
+
+
+def _repair_tool_arguments(arguments: Any) -> str:
+    """Return a valid JSON object string for tool call arguments that failed to parse.
+
+    Small models sometimes emit malformed arguments, e.g. a valid object followed by extra
+    text or a second object ('{"path": "a.md"}{"path": "b.md"}'). Keeps the first JSON object
+    if there is one, so the history still records what was attempted; otherwise returns "{}".
+
+    Args:
+        arguments: The raw arguments string from the model
+
+    Returns:
+        A string that json.loads() parses to a dict
+    """
+    if isinstance(arguments, str):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(arguments.lstrip())
+            if isinstance(value, dict):
+                return json.dumps(value)
+        except (json.JSONDecodeError, ValueError):
+            pass
+    return "{}"
+
+
 def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List[Dict[str, Any]]:
     """Apply prompt caching markers to messages following OpenCode's strategy.
 
     Caches:
-    - The FIRST system message only (the static SYSTEM_PROMPT). The volatile
-      per-call date/time is appended as a trailing system message and is
-      deliberately NOT cached (its content changes every call).
+    - The FIRST system message only (the system prompt, with the date-only
+      line appended at its end). Any later system message is NOT cached.
     - Last 2 non-system messages (recent context, any role except system)
 
     IMPORTANT: AWS Bedrock enforces a hard limit of 4 cache control blocks per request.
-    When images are read, tool results contain multimodal content blocks that can have
-    cache markers added. These markers persist across iterations in self.messages.
-    This function counts existing cache markers and ensures we never exceed the 4 marker limit.
+    Markers are added to copies of messages, never to the caller's message dicts, so
+    they do not persist into self.messages across iterations. Existing markers are
+    still counted so we never exceed the 4 marker limit.
 
     Args:
         messages: List of message dictionaries
@@ -396,11 +434,10 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
     # Find system messages (usually at the start)
     system_messages = [i for i, msg in enumerate(messages) if msg.get("role") == "system"]
 
-    # Only the FIRST system message (the static SYSTEM_PROMPT) is a stable cache
-    # prefix. A trailing system message (the per-call date/time, appended at the
-    # end of the list) must NOT be cached: its content changes every call, so a
-    # breakpoint there is wasted and can invalidate the prefix. Restrict caching
-    # to the first system message only.
+    # Only the FIRST system message (system prompt + date-only line) is a stable
+    # cache prefix. Any later system message must NOT be cached: a breakpoint
+    # there is wasted (Bedrock allows only 4) and volatile content can
+    # invalidate the prefix. Restrict caching to the first system message only.
     system_messages = system_messages[:1]
 
     # Find last 2 non-system messages (recent context)
@@ -415,9 +452,9 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
     # Build list of candidate indices to cache (prioritize system messages)
     candidates = []
 
-    # Add the (single, static) system message first. `system_messages` was
-    # already restricted to the first system message above; the trailing
-    # per-call datetime is deliberately excluded.
+    # Add the (single) system message first. `system_messages` was already
+    # restricted to the first system message above; any later system message
+    # is deliberately excluded.
     for idx in system_messages:
         msg = messages[idx]
         # Check if this message already has any cache markers
@@ -458,11 +495,14 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
         msg = messages[idx]
 
         if isinstance(msg.get("content"), list):
-            # Already structured - add cache marker to the last content block
-            if msg["content"]:
-                last_block = msg["content"][-1]
-                if isinstance(last_block, dict):
-                    last_block.update(cache_marker)
+            # Already structured - add cache marker to a COPY of the last content
+            # block. Mutating in place would persist the marker into self.messages,
+            # where stale markers accumulate and use up Bedrock's 4 slots.
+            if msg["content"] and isinstance(msg["content"][-1], dict):
+                messages[idx] = {
+                    **msg,
+                    "content": msg["content"][:-1] + [{**msg["content"][-1], **cache_marker}],
+                }
         else:
             # Convert simple string content to structured format with cache marker
             content_text = msg.get("content", "")
@@ -492,9 +532,11 @@ def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List
 class PatchPalAgent:
     """Simple agent that uses LiteLLM for tool calling."""
 
+    agent_type = "function_calling"
+
     def __init__(
         self,
-        model_id: str = "anthropic/claude-sonnet-4-5",
+        model_id: str = DEFAULT_MODEL,
         custom_tools: Optional[List[Callable]] = None,
         enabled_tools: Optional[List[str]] = None,
         litellm_kwargs: Optional[Dict[str, Any]] = None,
@@ -559,7 +601,10 @@ class PatchPalAgent:
         self.messages: List[Dict[str, Any]] = []
 
         # Initialize context manager
-        self.context_manager = ContextManager(self.model_id, SYSTEM_PROMPT)
+        self.system_prompt = self._build_system_prompt()
+        self.context_manager = ContextManager(self.model_id, self.system_prompt)
+        # Count tool schemas toward context usage from the start (before the first call)
+        self.context_manager.set_tools(self._build_tools())
 
         # Check if auto-compaction is enabled (default: True)
         self.enable_auto_compact = not config.DISABLE_AUTOCOMPACT
@@ -628,7 +673,7 @@ class PatchPalAgent:
                         model_info = litellm.get_model_info(f"bedrock/{self.detected_model_name}")
                         max_input = model_info.get("max_input_tokens")
                         if max_input and isinstance(max_input, (int, float)) and max_input > 0:
-                            self.context_manager.context_limit = int(max_input)
+                            self.context_manager.set_context_limit(int(max_input))
                     except Exception:
                         pass  # Keep default limit
                 else:
@@ -652,7 +697,7 @@ class PatchPalAgent:
         try:
             from patchpal.tools.audit import log_session_start
 
-            log_session_start(agent_type="function_calling", model=self.model_id)
+            log_session_start(agent_type=self.agent_type, model=self.model_id)
         except Exception:
             pass  # Don't fail if audit logging fails
 
@@ -663,16 +708,16 @@ class PatchPalAgent:
 
             info = get_memory_info()
 
-            if not info["exists"]:
-                return
-
-            # Build the message - include full content if user added info, otherwise just location
+            # Build the message - include full content if user added info, otherwise just
+            # location (a missing file is treated like the empty template; it's created on
+            # first write)
             if info["has_content"]:
-                memory_msg = f"""# Project Memory (from MEMORY.md)
+                name = info.get("name", "MEMORY.md")
+                memory_msg = f"""# Project Memory (from {name})
 
 {info["content"]}
 
-The information above is from MEMORY.md ({info["location_note"]}) and persists across sessions.
+The information above is from {name} ({info["location_note"]}) and persists across sessions.
 To update it, use edit_file("{info["path"]}", ...) or write_file("{info["path"]}", ...)."""
             else:
                 # Empty template - just inform agent
@@ -740,6 +785,117 @@ Repository root takes priority if both exist."""
             "openai" in model_lower or "gpt" in model_lower or self.model_id.startswith("openai/")
         )
 
+    def _build_tools(self) -> List[Dict[str, Any]]:
+        """Build the tool schema list sent with each request (built-in + custom).
+
+        Returns:
+            List of tool schemas
+        """
+        # Import from definitions to get ALL tools (including optional ones)
+        from patchpal.tools.definitions import TOOLS as ALL_TOOLS
+
+        if self.enabled_tools is not None:
+            # Filter tools if enabled_tools is specified
+            tools = [t for t in ALL_TOOLS if t["function"]["name"] in self.enabled_tools]
+        else:
+            # Use the default filtered list (excludes optional tools)
+            tools = list(TOOLS)
+
+        if self.custom_tools:
+            from patchpal.tools.tool_schema import function_to_tool_schema
+
+            for func in self.custom_tools:
+                tools.append(function_to_tool_schema(func))
+
+        return tools
+
+    def _build_system_prompt(self) -> str:
+        """Return the system prompt for this agent (subclasses may extend it)."""
+        return SYSTEM_PROMPT
+
+    def _tool_output_limits(self):
+        """Return (max_lines, max_chars) for a single tool result (subclasses may tighten)."""
+        return config.MAX_TOOL_OUTPUT_LINES, config.MAX_TOOL_OUTPUT_CHARS
+
+    def _should_stop_turn(self) -> Optional[str]:
+        """Return a message to end the current turn early, or None to continue.
+
+        Checked after each in-turn compaction. PatchPalAgent never stops early;
+        subclasses (e.g., TinyAgent) can use this to stop runaway compaction loops.
+        """
+        return None
+
+    def _truncation_hint(
+        self,
+        tool_name: str,
+        tool_args: Dict[str, Any],
+        truncated_output: str,
+        max_lines: int,
+        max_chars: int,
+    ) -> str:
+        """Return the hint appended to a truncated tool result (subclasses may customize)."""
+        return (
+            f"Output exceeded limits ({max_lines:,} lines or {max_chars:,} characters).\n"
+            f"Consider:\n"
+            f"- Using read_lines() to read files in chunks\n"
+            f"- Using shell commands to filter output (e.g., grep, head, tail)\n"
+            f"- Refining the command to produce less output"
+        )
+
+    def _call_compaction_llm(self, msgs: List[Dict[str, Any]], max_tokens: int):
+        """Call the LLM for compaction (summary or handoff note) and track usage.
+
+        Args:
+            msgs: Conversation messages (system prompt is prepended here)
+            max_tokens: Maximum output tokens
+
+        Returns:
+            LiteLLM response
+        """
+        # Prepare messages with system prompt
+        messages = [{"role": "system", "content": self.system_prompt}] + msgs
+        # Apply prompt caching for supported models
+        messages = _apply_prompt_caching(messages, self.model_id)
+
+        response = litellm.completion(
+            model=self.model_id,
+            messages=messages,
+            max_tokens=max_tokens,
+            timeout=LLM_TIMEOUT,
+            **self.litellm_kwargs,
+        )
+
+        # Track token usage from compaction call
+        self.total_llm_calls += 1
+        if hasattr(response, "usage") and response.usage:
+            if hasattr(response.usage, "prompt_tokens"):
+                self.cumulative_input_tokens += response.usage.prompt_tokens
+            if hasattr(response.usage, "completion_tokens"):
+                self.cumulative_output_tokens += response.usage.completion_tokens
+            # Track cache statistics (Anthropic/Bedrock prompt caching)
+            if (
+                hasattr(response.usage, "cache_creation_input_tokens")
+                and response.usage.cache_creation_input_tokens
+            ):
+                self.cumulative_cache_creation_tokens += response.usage.cache_creation_input_tokens
+            if (
+                hasattr(response.usage, "cache_read_input_tokens")
+                and response.usage.cache_read_input_tokens
+            ):
+                self.cumulative_cache_read_tokens += response.usage.cache_read_input_tokens
+
+            # Track OpenAI cache tokens (prompt_tokens_details.cached_tokens)
+            # Only track for OpenAI models to avoid LiteLLM cross-contamination
+            if self._is_openai_model() and hasattr(response.usage, "prompt_tokens_details"):
+                prompt_details = response.usage.prompt_tokens_details
+                if hasattr(prompt_details, "cached_tokens") and prompt_details.cached_tokens:
+                    self.cumulative_openai_cached_tokens += prompt_details.cached_tokens
+
+        # Track cost from compaction call
+        self._calculate_cost(response)
+
+        return response
+
     def _perform_auto_compaction(self):
         """Perform automatic context window compaction.
 
@@ -793,7 +949,8 @@ Repository root takes priority if both exist."""
         )
         print(
             f"\033[2m   Current: {stats_before['total_tokens']:,} / {stats_before['context_limit']:,} tokens "
-            f"(system: {stats_before['system_tokens']:,}, messages: {stats_before['message_tokens']:,}, "
+            f"(system: {stats_before['system_tokens']:,}, tools: {stats_before.get('tool_tokens', 0):,}, "
+            f"messages: {stats_before['message_tokens']:,}, "
             f"output reserve: {stats_before['output_reserve']:,})\033[0m"
         )
         print(
@@ -864,77 +1021,35 @@ Repository root takes priority if both exist."""
         try:
             # Create compaction using the LLM
             def compaction_completion(msgs):
-                # Prepare messages with system prompt
-                messages = [{"role": "system", "content": SYSTEM_PROMPT}] + msgs
-                # Apply prompt caching for supported models
-                messages = _apply_prompt_caching(messages, self.model_id)
+                return self._call_compaction_llm(msgs, self.context_manager.output_reserve)
 
-                response = litellm.completion(
-                    model=self.model_id,
-                    messages=messages,
-                    max_tokens=32000,  # Explicit output token limit for predictable context usage
-                    timeout=LLM_TIMEOUT,
-                    **self.litellm_kwargs,
-                )
-
-                # Track token usage from compaction call
-                self.total_llm_calls += 1
-                if hasattr(response, "usage") and response.usage:
-                    if hasattr(response.usage, "prompt_tokens"):
-                        self.cumulative_input_tokens += response.usage.prompt_tokens
-                    if hasattr(response.usage, "completion_tokens"):
-                        self.cumulative_output_tokens += response.usage.completion_tokens
-                    # Track cache statistics (Anthropic/Bedrock prompt caching)
-                    if (
-                        hasattr(response.usage, "cache_creation_input_tokens")
-                        and response.usage.cache_creation_input_tokens
-                    ):
-                        self.cumulative_cache_creation_tokens += (
-                            response.usage.cache_creation_input_tokens
-                        )
-                    if (
-                        hasattr(response.usage, "cache_read_input_tokens")
-                        and response.usage.cache_read_input_tokens
-                    ):
-                        self.cumulative_cache_read_tokens += response.usage.cache_read_input_tokens
-
-                    # Track OpenAI cache tokens (prompt_tokens_details.cached_tokens)
-                    # Only track for OpenAI models to avoid LiteLLM cross-contamination
-                    if self._is_openai_model() and hasattr(response.usage, "prompt_tokens_details"):
-                        prompt_details = response.usage.prompt_tokens_details
-                        if (
-                            hasattr(prompt_details, "cached_tokens")
-                            and prompt_details.cached_tokens
-                        ):
-                            self.cumulative_openai_cached_tokens += prompt_details.cached_tokens
-
-                # Track cost from compaction call
-                self._calculate_cost(response)
-
-                return response
+            # Keep project memory (MEMORY.md) out of compaction: it's loaded once at session
+            # start and never restored, so summarizing it would lose its content
+            memory_messages = [m for m in self.messages if m.get("metadata", {}).get("is_memory")]
+            conversation = [m for m in self.messages if not m.get("metadata", {}).get("is_memory")]
 
             summary_msg, summary_text = self.context_manager.create_compaction(
-                self.messages,
+                conversation,
                 compaction_completion,
             )
 
             # Replace message history with compacted version
-            # Strategy: Keep summary + recent complete turns (preserve tool call/result pairs)
+            # Strategy: Keep memory + summary + recent complete turns (preserve tool call/result pairs)
             # This ensures Bedrock's strict message structure requirements are met
 
             # Find complete assistant turns (assistant message + all its tool results)
             # Walk backwards and keep complete turns
             preserved_messages = []
-            i = len(self.messages) - 1
+            i = len(conversation) - 1
             turns_kept = 0
             max_turns_to_keep = 2  # Keep last 2 complete turns
 
             while i >= 0 and turns_kept < max_turns_to_keep:
-                msg = self.messages[i]
+                msg = conversation[i]
 
                 if msg.get("role") == "user":
                     # Found start of a turn, keep it and everything after
-                    preserved_messages = self.messages[i:]
+                    preserved_messages = conversation[i:]
                     turns_kept += 1
                     i -= 1
                 elif msg.get("role") == "assistant":
@@ -947,10 +1062,10 @@ Repository root takes priority if both exist."""
                     i -= 1
 
             if preserved_messages:
-                self.messages = [summary_msg] + preserved_messages
+                self.messages = memory_messages + [summary_msg] + preserved_messages
             else:
                 # Fallback: keep all messages plus summary
-                self.messages = [summary_msg] + self.messages
+                self.messages = memory_messages + [summary_msg] + conversation
 
             # Show results
             stats_after = self.context_manager.get_usage_stats(self.messages)
@@ -1133,37 +1248,40 @@ Repository root takes priority if both exist."""
         if not self.messages:
             return
 
-        last_msg = self.messages[-1]
+        # Find the most recent assistant message. The interrupt may come after some
+        # tool results in the batch were already added (e.g., Ctrl-C during the 2nd
+        # of 3 tool calls), so the last message is not necessarily the assistant's.
+        idx = len(self.messages) - 1
+        while idx >= 0 and self.messages[idx].get("role") == "tool":
+            idx -= 1
+        if idx < 0:
+            return
 
-        # Check if last message is assistant with tool_calls
+        last_msg = self.messages[idx]
+
+        # Check if it is an assistant message with tool_calls
         if last_msg.get("role") == "assistant" and last_msg.get("tool_calls"):
             tool_calls = last_msg["tool_calls"]
 
-            # Check if we have tool responses for all tool_calls
-            tool_call_ids = {tc.id for tc in tool_calls}
+            # Collect tool responses already added after this assistant message
+            response_ids = {
+                msg.get("tool_call_id")
+                for msg in self.messages[idx + 1 :]
+                if msg.get("role") == "tool"
+            }
 
-            # Look for tool responses after this assistant message
-            # (should be immediately following, but scan to be safe)
-            response_ids = set()
-            for msg in self.messages[self.messages.index(last_msg) + 1 :]:
-                if msg.get("role") == "tool":
-                    response_ids.add(msg.get("tool_call_id"))
-
-            # If we're missing responses, add error responses for all tool calls
-            if tool_call_ids != response_ids:
-                missing_ids = tool_call_ids - response_ids
-
-                # Add error tool responses for the missing tool calls
-                for tool_call in tool_calls:
-                    if tool_call.id in missing_ids:
-                        self.messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "name": tool_call.function.name,
-                                "content": "Error: Operation interrupted by user (Ctrl-C)",
-                            }
-                        )
+            # Add error responses for any tool calls still missing a result.
+            # Bedrock/Anthropic reject every later request if any are missing.
+            for tool_call in tool_calls:
+                if tool_call.id not in response_ids:
+                    self.messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "name": tool_call.function.name,
+                            "content": "Error: Operation interrupted by user (Ctrl-C)",
+                        }
+                    )
 
     def _run_agent_loop(self, max_iterations: int) -> str:
         """Internal method that runs the agent loop.
@@ -1184,27 +1302,30 @@ Repository root takes priority if both exist."""
         empty_response_retries = 0
         empty_response_max_retries = int(os.environ.get("PATCHPAL_EMPTY_RETRY_MAX", "2"))
         for iteration in range(max_iterations):
-            # Clear any stale pending images from previous iteration (safety check)
-            # Images should already be injected, but this prevents accumulation on error
+            # For OpenAI: inject images collected from the previous iteration's tool
+            # results as a user message. OpenAI doesn't support images in tool results,
+            # so they are held as pending and must be added here - after the tool
+            # results and before the next LLM call - so the model actually sees them.
             if self.image_handler.has_pending_images():
-                self.image_handler.clear_pending_images()
+                self.image_handler.inject_pending_images(self.messages)
 
             # Show thinking message
             print("\033[2m🤔 Thinking...\033[0m", flush=True)
 
-            # Prepare messages with system prompt and dynamic date/time.
-            # The static SYSTEM_PROMPT is kept FIRST so it (plus the tools block)
-            # forms a stable, byte-identical cacheable prefix across every call.
-            # The volatile date/time is appended at the END instead of in a second
-            # cached system block: placing a per-call-changing string inside the
-            # cached prefix previously invalidated the prefix every call and wasted
-            # a breakpoint (see COST_RECOMMENDATIONS_RANKED.md, Tier 2 fix).
-            # Date/time is regenerated on each call to prevent staleness in long sessions.
-            messages = (
-                [{"role": "system", "content": SYSTEM_PROMPT}]
-                + self.messages
-                + [{"role": "system", "content": _get_current_datetime_message()}]
-            )
+            # Prepare messages with system prompt and dynamic date.
+            # The date is regenerated on each call (prevents staleness in long
+            # sessions, #62) and appended to the END of the single system message.
+            # It is date-only, so the system message is byte-identical all day and
+            # remains a stable cacheable prefix. It is intentionally NOT sent as a
+            # separate trailing system message: a system message appearing after
+            # the latest turn looks like a new interruption, and models would
+            # acknowledge it ("The date note doesn't change anything...").
+            messages = [
+                {
+                    "role": "system",
+                    "content": f"{self.system_prompt}\n\n{_get_current_datetime_message()}",
+                }
+            ] + self.messages
 
             # Filter images if BLOCK_IMAGES is enabled (for non-vision models or user preference)
             messages = self.image_handler.filter_images_if_blocked(messages)
@@ -1216,24 +1337,8 @@ Repository root takes priority if both exist."""
 
             # Use LiteLLM for all providers
             try:
-                # Build tool list (built-in + custom)
-                # Import from definitions to get ALL tools (including optional ones)
-                from patchpal.tools.definitions import TOOLS as ALL_TOOLS
-
-                tools = list(ALL_TOOLS)
-
-                # Filter tools if enabled_tools is specified
-                if self.enabled_tools is not None:
-                    tools = [t for t in tools if t["function"]["name"] in self.enabled_tools]
-                else:
-                    # Use the default filtered list (excludes optional tools)
-                    tools = list(TOOLS)
-
-                if self.custom_tools:
-                    from patchpal.tools.tool_schema import function_to_tool_schema
-
-                    for func in self.custom_tools:
-                        tools.append(function_to_tool_schema(func))
+                tools = self._build_tools()
+                self.context_manager.set_tools(tools)
 
                 # Use streaming for better UX (with fallback to blocking)
                 def make_completion_call(stream: bool = False):
@@ -1242,7 +1347,7 @@ Repository root takes priority if both exist."""
                         "messages": messages,
                         "tools": tools,
                         "tool_choice": "auto",
-                        "max_tokens": 32000,  # Explicit output token limit for predictable context usage
+                        "max_tokens": self.context_manager.output_reserve,  # Fits the context window
                         "timeout": LLM_TIMEOUT,
                         "stream": stream,
                         **self.litellm_kwargs,
@@ -1375,11 +1480,6 @@ Repository root takes priority if both exist."""
             # Add assistant message to history
             self.messages.append(assistant_msg)
 
-            # For OpenAI: Inject any pending images as a user message
-            # OpenAI doesn't support images in tool results, so we collected them and inject here
-            if self.image_handler.is_openai_model():
-                self.image_handler.inject_pending_images(self.messages)
-
             # Check if there are tool calls
             if hasattr(assistant_message, "tool_calls") and assistant_message.tool_calls:
                 # A non-empty turn succeeded; reset the empty-response retry budget
@@ -1398,13 +1498,39 @@ Repository root takes priority if both exist."""
                 for tool_call in assistant_message.tool_calls:
                     tool_name = tool_call.function.name
                     tool_args_str = tool_call.function.arguments
+                    tool_args = {}  # Reset so a parse failure never reuses the previous call's args
+
+                    # Once the user cancels one call (Ctrl-C or "No" at a permission prompt),
+                    # skip the rest of this batch instead of prompting for each one. Every call
+                    # still gets a tool result, which Bedrock/Anthropic require.
+                    if operation_cancelled:
+                        self.messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tool_call.id,
+                                "name": tool_name,
+                                "content": "Skipped: a previous operation in this batch was cancelled by the user.",
+                            }
+                        )
+                        continue
 
                     # Parse arguments
                     try:
                         tool_args = json.loads(tool_args_str)
                     except json.JSONDecodeError:
-                        tool_result = f"Error: Invalid JSON arguments for {tool_name}"
-                        print(f"\033[1;31m✗ {tool_name}: Invalid arguments\033[0m\n", flush=True)
+                        tool_result = _invalid_arguments_message(tool_name)
+                        # Show the start of the raw arguments so malformed calls can be diagnosed
+                        raw_preview = str(tool_args_str or "")[:200].replace("\n", "\\n")
+                        print(
+                            f"\033[1;31m✗ {tool_name}: Invalid arguments\033[0m\n"
+                            f"\033[2m   {raw_preview}\033[0m\n",
+                            flush=True,
+                        )
+                        # Repair the stored call so the history stays valid JSON. Some
+                        # providers (e.g., LiteLLM's Ollama adapter) re-parse past tool call
+                        # arguments on every request, so one malformed call would otherwise
+                        # make every later request fail. The tool still isn't run.
+                        tool_call.function.arguments = _repair_tool_arguments(tool_args_str)
                     else:
                         # Get the tool function (check custom tools first, then built-in)
                         tool_func = self.custom_tool_funcs.get(tool_name)
@@ -1760,48 +1886,45 @@ Repository root takes priority if both exist."""
                         # Apply universal output limits to text results
                         lines = result_str.split("\n")
                         total_lines = len(lines)
+                        max_output_lines, max_output_chars = self._tool_output_limits()
 
                         # Check if output exceeds universal limits
-                        if (
-                            total_lines > config.MAX_TOOL_OUTPUT_LINES
-                            or result_size > config.MAX_TOOL_OUTPUT_CHARS
-                        ):
-                            truncated_by_lines = total_lines > config.MAX_TOOL_OUTPUT_LINES
-                            truncated_by_chars = result_size > config.MAX_TOOL_OUTPUT_CHARS
+                        if total_lines > max_output_lines or result_size > max_output_chars:
+                            truncated_by_lines = total_lines > max_output_lines
+                            truncated_by_chars = result_size > max_output_chars
 
                             # Truncate to limits
-                            truncated_lines = lines[: config.MAX_TOOL_OUTPUT_LINES]
+                            truncated_lines = lines[:max_output_lines]
                             truncated_str = "\n".join(truncated_lines)
 
                             # Also enforce character limit
-                            if len(truncated_str) > config.MAX_TOOL_OUTPUT_CHARS:
-                                truncated_str = truncated_str[: config.MAX_TOOL_OUTPUT_CHARS]
+                            if len(truncated_str) > max_output_chars:
+                                truncated_str = truncated_str[:max_output_chars]
 
                             removed_lines = total_lines - len(truncated_str.split("\n"))
 
                             if truncated_by_lines:
                                 truncation_note = f"\n\n... {removed_lines:,} lines truncated ({total_lines:,} total lines) ...\n\n"
                             else:
-                                truncation_note = f"\n\n... output truncated to {config.MAX_TOOL_OUTPUT_CHARS:,} characters (was {result_size:,}) ...\n\n"
+                                truncation_note = f"\n\n... output truncated to {max_output_chars:,} characters (was {result_size:,}) ...\n\n"
 
                             # Add helpful hint message
-                            hint = (
-                                f"{truncation_note}"
-                                f"Output exceeded limits ({config.MAX_TOOL_OUTPUT_LINES:,} lines or {config.MAX_TOOL_OUTPUT_CHARS:,} characters).\n"
-                                f"Consider:\n"
-                                f"- Using read_lines() to read files in chunks\n"
-                                f"- Using shell commands to filter output (e.g., grep, head, tail)\n"
-                                f"- Refining the command to produce less output"
+                            hint = truncation_note + self._truncation_hint(
+                                tool_name,
+                                tool_args if isinstance(tool_args, dict) else {},
+                                truncated_str,
+                                max_output_lines,
+                                max_output_chars,
                             )
 
                             result_str = truncated_str + hint
                             if truncated_by_lines:
                                 print(
-                                    f"\033[1;33m⚠️  Tool output truncated: {total_lines:,} lines → {config.MAX_TOOL_OUTPUT_LINES:,} lines\033[0m"
+                                    f"\033[1;33m⚠️  Tool output truncated: {total_lines:,} lines → {max_output_lines:,} lines\033[0m"
                                 )
                             elif truncated_by_chars:
                                 print(
-                                    f"\033[1;33m⚠️  Tool output truncated: {result_size:,} chars → {config.MAX_TOOL_OUTPUT_CHARS:,} chars\033[0m"
+                                    f"\033[1;33m⚠️  Tool output truncated: {result_size:,} chars → {max_output_chars:,} chars\033[0m"
                                 )
 
                         # Add truncated/normal text result to messages
@@ -1867,6 +1990,9 @@ Repository root takes priority if both exist."""
                     self.messages, actual_prompt_tokens=last_prompt_tokens
                 ):
                     self._perform_auto_compaction()
+                    stop_message = self._should_stop_turn()
+                    if stop_message:
+                        return stop_message
 
                 # Continue loop to let agent process tool results
                 continue
@@ -1913,7 +2039,7 @@ Repository root takes priority if both exist."""
 
 
 def create_agent(
-    model_id: str = "anthropic/claude-sonnet-4-5",
+    model_id: str = DEFAULT_MODEL,
     custom_tools: Optional[List[Callable]] = None,
     enabled_tools: Optional[List[str]] = None,
     litellm_kwargs: Optional[Dict[str, Any]] = None,
@@ -1921,7 +2047,7 @@ def create_agent(
     """Create and return a PatchPal agent.
 
     Args:
-        model_id: LiteLLM model identifier (default: anthropic/claude-sonnet-4-5)
+        model_id: LiteLLM model identifier (default: patchpal.config.DEFAULT_MODEL)
         custom_tools: Optional list of Python functions to use as custom tools.
                      Each function should have type hints and a docstring.
         enabled_tools: Optional list of tool names to enable (whitelist). If provided,

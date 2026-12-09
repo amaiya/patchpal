@@ -21,6 +21,9 @@ Note: This module provides centralized access to all PATCHPAL_* environment vari
 import os
 from typing import Optional
 
+# Default LLM model (used when no CLI arg or PATCHPAL_MODEL env var is given)
+DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"
+
 
 def _get_env_bool(env_var: str, default: str = "false") -> bool:
     """Parse environment variable as boolean.
@@ -53,7 +56,7 @@ class Config:
     @property
     def MODEL(self) -> str:
         """Default LLM model to use."""
-        return os.getenv("PATCHPAL_MODEL", "anthropic/claude-sonnet-4-5")
+        return os.getenv("PATCHPAL_MODEL", DEFAULT_MODEL)
 
     @property
     def LLM_TIMEOUT(self) -> int:
@@ -325,6 +328,32 @@ class Config:
         return float(os.getenv("PATCHPAL_COMPACT_THRESHOLD", "0.80"))
 
     @property
+    def SMALL_CONTEXT_THRESHOLD(self) -> int:
+        """Use TinyAgent automatically for context windows at or below N tokens (default: 65,536).
+
+        TinyAgent uses handoff compaction and selective reading, which suit small windows.
+        Set to 0 to disable automatic selection (PATCHPAL_TINY_MODE still applies).
+        """
+        return int(os.getenv("PATCHPAL_SMALL_CONTEXT_THRESHOLD", "65536"))
+
+    @property
+    def TINY_MODE(self) -> Optional[bool]:
+        """Force TinyAgent on (true) or off (false); unset = automatic by context size."""
+        value = os.getenv("PATCHPAL_TINY_MODE")
+        if value is None or value.strip() == "":
+            return None
+        return value.strip().lower() in ("true", "1", "yes")
+
+    @property
+    def MAX_HANDOFFS_PER_TURN(self) -> int:
+        """TinyAgent: stop a turn after N handoff compactions without a new user message.
+
+        Prevents runaway loops when a request can't fit in the context window (e.g.,
+        "read this whole file" in an 8K window). Default 5; 0 = unlimited.
+        """
+        return int(os.getenv("PATCHPAL_MAX_HANDOFFS_PER_TURN", "5"))
+
+    @property
     def PROACTIVE_PRUNING(self) -> bool:
         """Proactively prune after tool calls when outputs exceed PRUNE_PROTECT (default: true)."""
         return _get_env_bool("PATCHPAL_PROACTIVE_PRUNING", "true")
@@ -360,6 +389,17 @@ class Config:
         Set to false to disable if needed for compatibility or testing.
         """
         return _get_env_bool("PATCHPAL_CAPTURE_REASONING", "true")
+
+    @property
+    def SHOW_REASONING(self) -> bool:
+        """Print reasoning (thinking) text live, in dim text, as it streams (default: false).
+
+        Applies to reasoning models that stream reasoning_content/reasoning/reasoning_text
+        (e.g., gpt-oss, Qwen3, LFM via Ollama, vLLM, or llama.cpp). Requires streaming
+        (PATCHPAL_STREAM_OUTPUT=true, the default). Display only: whether reasoning is
+        passed back to the model is controlled by PATCHPAL_CAPTURE_REASONING.
+        """
+        return _get_env_bool("PATCHPAL_SHOW_REASONING", "false")
 
     # ============================================================================
     # Special Modes

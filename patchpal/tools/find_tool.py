@@ -5,6 +5,7 @@ Useful for read-only agents that need to explore the repository structure
 without requiring run_shell access.
 """
 
+import fnmatch
 import os
 from pathlib import Path
 from typing import Optional
@@ -203,6 +204,14 @@ def _is_gitignored(file_path: Path, repo_root: Path, patterns: list) -> bool:
 
         # Remove trailing slash
         pattern = pattern.rstrip("/")
+
+        # Root-anchored patterns (e.g., "/site") match only from the repo root
+        if pattern.startswith("/"):
+            pattern = pattern.lstrip("/")
+            for i in range(1, len(parts) + 1):
+                if fnmatch.fnmatchcase("/".join(parts[:i]), pattern):
+                    return True
+            continue
 
         # Check for directory-only patterns
         if pattern.endswith("/"):

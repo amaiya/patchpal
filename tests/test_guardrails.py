@@ -198,8 +198,11 @@ class TestCommandSafety:
         if sys.platform == "win32":
             pytest.skip("Subprocess timeout with shell=True unreliable on Windows")
 
-        # Monkeypatch the config property via environment variable
-        monkeypatch.setenv("PATCHPAL_SHELL_TIMEOUT", "2")
+        # A fraction of a second is enough to test the timeout (PATCHPAL_SHELL_TIMEOUT
+        # only takes whole seconds, so override the property directly)
+        from patchpal.config import config
+
+        monkeypatch.setattr(type(config), "SHELL_TIMEOUT", property(lambda self: 0.3))
 
         import subprocess
 
@@ -436,6 +439,12 @@ def test_comprehensive_security_demo(temp_repo, monkeypatch):
         patchpal.permissions.PermissionManager,
         "request_permission",
         mock_request_permission,
+    )
+    # run_shell asks through request_shell_permission (every command in the line)
+    monkeypatch.setattr(
+        patchpal.permissions.PermissionManager,
+        "request_shell_permission",
+        lambda self, cmd, parts: True,
     )
 
     # ----------------------------

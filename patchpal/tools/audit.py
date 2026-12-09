@@ -12,13 +12,18 @@ Each log entry contains:
 - The hash of the previous entry (creating an immutable chain)
 
 This makes logs tamper-evident: modifying any entry breaks the chain.
+Each session's chain ends with a SESSION_END entry (logged at exit if not
+logged earlier), so entries cut off the end of a session are detected too.
 """
 
+import atexit
 import hashlib
 import json
 import os
 import uuid
+from collections import defaultdict
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from patchpal.config import config
@@ -28,6 +33,10 @@ _session_id: Optional[str] = None
 
 # Previous entry hash for chain verification
 _prev_hash: Optional[str] = None
+
+# Event type of the last entry logged, so SESSION_END can be added at exit if missing
+_last_event_type: Optional[str] = None
+_atexit_registered = False
 
 
 def _compute_hash(entry: dict) -> str:
@@ -65,8 +74,15 @@ def _log_entry(entry: dict):
 
     from patchpal.tools.common import audit_logger
 
+    # Make sure the chain ends with SESSION_END, even if the CLI's own
+    # SESSION_END is skipped (SDK use, exceptions)
+    global _prev_hash, _last_event_type, _atexit_registered
+    if not _atexit_registered:
+        atexit.register(_log_session_end_at_exit)
+        _atexit_registered = True
+    _last_event_type = entry.get("event_type")
+
     # Add previous hash for chain
-    global _prev_hash
     if _prev_hash is not None:
         entry["prev_hash"] = _prev_hash
 
@@ -139,6 +155,67 @@ def verify_hash_chain(entries: list[dict]) -> tuple[bool, Optional[str]]:
     return True, None
 
 
+def verify_audit_log(log_file) -> list[dict]:
+    """Verify every session's hash chain in an audit log, including rotated files.
+
+    Reads ``log_file`` and its rotated backups (``audit.log.3`` oldest, then
+    ``.2``, ``.1``, then ``audit.log``), skips plain-text lines, and checks each
+    session's chain. A session whose last chained entry isn't SESSION_END was
+    cut off (by truncation, a crash, or because it's still running).
+
+    Args:
+        log_file: Path to audit.log
+
+    Returns:
+        One dict per chain with ``session_id``, ``entries`` (count), and
+        ``status``: "ok", "incomplete" (no SESSION_END at the end), or
+        "broken" (with an ``error`` message)
+    """
+    log_file = Path(log_file)
+    backups = sorted(
+        log_file.parent.glob(log_file.name + ".*"),
+        key=lambda p: int(p.suffix[1:]) if p.suffix[1:].isdigit() else 0,
+        reverse=True,
+    )
+
+    # session ID -> chains. Older PatchPal versions restarted the chain at each
+    # SESSION_START (with no prev_hash), so split there to verify those logs too.
+    chains: dict[str, list[list[dict]]] = defaultdict(list)
+    for path in backups + [log_file]:
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            _, sep, msg = line.partition(" - INFO - ")
+            if not (sep and msg.startswith("{")):
+                continue  # plain-text lines aren't hash-chained
+            try:
+                entry = json.loads(msg)
+            except json.JSONDecodeError:
+                continue
+            if "session_id" not in entry or "hash" not in entry:
+                continue
+            session = chains[entry["session_id"]]
+            if not session or (
+                entry.get("event_type") == "SESSION_START" and "prev_hash" not in entry
+            ):
+                session.append([])
+            session[-1].append(entry)
+
+    results = []
+    for session_id, session_chains in chains.items():
+        for chain in session_chains:
+            ok, error = verify_hash_chain(chain)
+            result = {"session_id": session_id, "entries": len(chain)}
+            if not ok:
+                result.update(status="broken", error=error)
+            elif chain[-1].get("event_type") != "SESSION_END":
+                result.update(status="incomplete", error="last entry is not SESSION_END")
+            else:
+                result["status"] = "ok"
+            results.append(result)
+    return results
+
+
 def reset_prev_hash():
     """Reset previous hash (for testing or new sessions)."""
     global _prev_hash
@@ -166,12 +243,16 @@ def reset_session_id():
 def get_user_identity() -> str:
     """Get user identity from environment.
 
+    PATCHPAL_AUDIT_USER comes first, so patchpal-sandbox can pass in the host
+    user name (the container itself runs as root with no USER set).
+
     Returns:
         Username from environment or 'unknown'
     """
     # Try multiple environment variables for cross-platform compatibility
     return (
-        os.environ.get("USER")
+        os.environ.get("PATCHPAL_AUDIT_USER")
+        or os.environ.get("USER")
         or os.environ.get("USERNAME")
         or os.environ.get("LOGNAME")
         or "unknown"
@@ -306,14 +387,13 @@ def log_action_result(
 def log_session_start(agent_type: str = "function_calling", model: str = "unknown"):
     """Log the start of a new agent session.
 
+    All agents created in one process share a session ID and a single hash
+    chain, so a later agent start continues the chain rather than resetting it.
+
     Args:
         agent_type: Type of agent (e.g., 'function_calling', 'react')
         model: Model identifier being used
     """
-    # Reset chain for new session
-    global _prev_hash
-    _prev_hash = None
-
     entry = {
         "timestamp": datetime.utcnow().isoformat() + "Z",
         "session_id": get_session_id(),
@@ -326,12 +406,13 @@ def log_session_start(agent_type: str = "function_calling", model: str = "unknow
     _log_entry(entry)
 
 
-def log_session_end(total_operations: int = 0, success: bool = True):
+def log_session_end(total_operations: int = 0, success: bool = True, outcome: Optional[str] = None):
     """Log the end of an agent session.
 
     Args:
         total_operations: Total number of operations performed
         success: Whether the session completed successfully
+        outcome: Optional outcome overriding the one derived from ``success``
     """
     entry = {
         "timestamp": datetime.utcnow().isoformat() + "Z",
@@ -339,10 +420,27 @@ def log_session_end(total_operations: int = 0, success: bool = True):
         "user": get_user_identity(),
         "event_type": "SESSION_END",
         "total_operations": total_operations,
-        "outcome": "success" if success else "error",
+        "outcome": outcome or ("success" if success else "error"),
     }
 
     _log_entry(entry)
+
+
+def _log_session_end_at_exit():
+    """Log SESSION_END at process exit if the last entry logged isn't one.
+
+    Covers SDK use and exits that skip the CLI's own SESSION_END (e.g.,
+    exceptions). A process killed outright (e.g., SIGKILL) can't log it, and
+    its session is reported as incomplete by verify_audit_log().
+    """
+    if _last_event_type in (None, "SESSION_END"):
+        return
+    try:
+        from patchpal.tools.common import get_operation_count
+
+        log_session_end(total_operations=get_operation_count(), outcome="exit")
+    except Exception:
+        pass  # Don't fail at exit if audit logging fails
 
 
 def log_user_prompt(prompt: str):

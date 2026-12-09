@@ -1,7 +1,9 @@
 """Shell command execution tools."""
 
+import platform
+import re
 import subprocess
-from typing import Optional
+from typing import List, NamedTuple, Optional
 
 from patchpal.config import config
 from patchpal.tools import common
@@ -14,242 +16,639 @@ from patchpal.tools.common import (
 )
 
 
-def _extract_command_from_exec_wrapper(command_part: str) -> Optional[str]:
-    """Extract the actual command from execution wrappers like find -exec, xargs.
+def _command_name(tokens: List[str]) -> str:
+    """Name of the command in tokens, for grants: "grep", or "sed -n" if a flag follows.
 
-    These wrappers are security-sensitive because they can bypass the harmless
-    command list by delegating to another command.
+    The flag lets multi-word grants such as "sed -n" match.
+    """
+    name = tokens[0].split("/")[-1]
+    if len(tokens) > 1 and tokens[1].startswith("-"):
+        name = f"{name} {tokens[1]}"
+    return name.lower()
 
-    Args:
-        command_part: A single command string (not compound)
 
-    Returns:
-        The extracted command if wrapper detected, None otherwise
+def _xargs_command(tokens: List[str]) -> Optional[str]:
+    """The command xargs runs ("echo" if none), or None if this isn't xargs.
 
     Examples:
-        >>> _extract_command_from_exec_wrapper("find . -exec grep -l pattern {} \\;")
-        'grep -l'
-        >>> _extract_command_from_exec_wrapper("xargs rm -rf")
-        'rm'
-        >>> _extract_command_from_exec_wrapper("ls -la")
-        None
+        >>> _xargs_command("xargs -0 rm -rf".split())
+        'rm -rf'
     """
-    cmd_lower = command_part.strip().lower()
+    if tokens[0] != "xargs":
+        return None
+    for i in range(1, len(tokens)):
+        if not tokens[i].startswith("-"):
+            return _command_name(tokens[i:])
+    return "echo"  # xargs without a command runs echo
 
-    # find with -exec or -execdir: extract the command after -exec/-execdir
-    if cmd_lower.startswith("find "):
-        for exec_flag in ["-exec", "-execdir"]:
-            if exec_flag in cmd_lower:
-                # Find the position of -exec/-execdir
-                parts = command_part.split()
-                try:
-                    exec_idx = next(i for i, p in enumerate(parts) if p.lower() == exec_flag)
-                    if exec_idx + 1 < len(parts):
-                        # Extract the command and possibly the first flag (e.g., 'sed -n')
-                        executed_cmd = parts[exec_idx + 1]
-                        # Strip common path prefixes and get just the command name
-                        if "/" in executed_cmd:
-                            executed_cmd = executed_cmd.split("/")[-1]
 
-                        # Check if there's a flag right after the command (e.g., sed -n)
-                        # This allows matching multi-word patterns like 'sed -n' in harmless list
-                        if exec_idx + 2 < len(parts) and parts[exec_idx + 2].startswith("-"):
-                            # Include the flag for patterns like 'sed -n'
-                            executed_cmd = f"{executed_cmd} {parts[exec_idx + 2]}"
+# Text that runs another command inside a command line ($(...), `...`, <(...), >(...)).
+# A part containing one is never auto-approved by a command pattern.
+_SUBSTITUTION_MARKERS = ("$(", "`", "<(", ">(")
 
-                        return executed_cmd
-                except StopIteration:
-                    pass
+# Shells whose -c argument is itself a command line
+_SHELL_WRAPPERS = ("sh", "bash", "zsh", "ksh", "dash")
+_POWERSHELL_PREFIXES = ("powershell -command", "pwsh -command", "powershell -c", "pwsh -c")
 
-    # xargs: extract the command being executed
-    if cmd_lower.startswith("xargs "):
-        # xargs runs a command on each line of input
-        # The command comes after xargs and its options
-        parts = command_part.split()
-        # Skip 'xargs' and any options (start with -)
-        for i in range(1, len(parts)):
-            if not parts[i].startswith("-"):
-                executed_cmd = parts[i]
-                if "/" in executed_cmd:
-                    executed_cmd = executed_cmd.split("/")[-1]
+# find actions that run a command, and actions that delete or write files
+_FIND_EXEC_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir"}
+_FIND_EXEC_END = {";", "\\;", "';'", '";"', "+"}
+_FIND_WRITE_ACTIONS = {"-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
-                # Check if there's a flag right after the command (e.g., sed -n)
-                if i + 1 < len(parts) and parts[i + 1].startswith("-"):
-                    executed_cmd = f"{executed_cmd} {parts[i + 1]}"
+# awk runs commands with system(), "cmd" | getline and print | "cmd", writes files with
+# print > "file", and -f/-E/-i/-l run code that isn't on the command line
+_AWK_NAMES = {"awk", "gawk", "mawk", "nawk"}
+_AWK_RISKY_TEXT = ("system", "getline", "|", ">")
+_AWK_RISKY_FLAGS = ("-f", "-E", "-i", "-l", "--file", "--exec", "--include", "--load")
 
-                return executed_cmd
-        # If no command specified, xargs defaults to 'echo' (safe)
-        return "echo"
+# Redirect targets that don't write a file
+_HARMLESS_REDIRECT_TARGETS = {"/dev/null", "/dev/stdout", "/dev/stderr", "nul"}
 
+_REDIRECT = re.compile(r">+\|?(&?)\s*([^\s<>]*)")
+
+# A shell variable assignment: VAR=value
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+# Shell keywords before a command (if rm x; then ...) or closing a block (fi, done):
+# the command after them is checked, and on their own they run nothing
+_SHELL_KEYWORDS = {
+    "if", "then", "elif", "else", "fi", "do", "done", "while", "until",
+    "esac", "!", "{", "}", "(", ")",
+}  # fmt: skip
+# Keywords that end a block: only redirects of the whole block can follow them
+_BLOCK_CLOSERS = {"fi", "done", "esac", "}", ")"}
+
+# A redirect before the command (2>/dev/null rm x, <in cmd)
+_REDIRECT_FIRST = re.compile(r"\d*[<>]")
+
+# timeout's duration (600, 1.5, 10s, 2m) and its options that take a value
+_TIMEOUT_DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
+_TIMEOUT_VALUE_OPTIONS = {"--signal", "--kill-after"}
+
+
+def _skip_timeout(tokens: List[str], i: int) -> Optional[int]:
+    """Index of the command after "timeout [OPTIONS] DURATION" at tokens[i], or None
+    if the arguments aren't clear (e.g. a duration that is a variable).
+
+    Examples:
+        >>> _skip_timeout("timeout -k 5 --preserve-status 600 pytest -q".split(), 0)
+        5
+    """
+    i += 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        token = tokens[i]
+        i += 1
+        if token == "--":
+            break
+        if token in _TIMEOUT_VALUE_OPTIONS or (
+            not token.startswith("--") and token[-1] in "sk"  # -s SIG, -k DUR, -vk DUR
+        ):
+            i += 1
+    if i < len(tokens) and _TIMEOUT_DURATION.fullmatch(tokens[i]):
+        return i + 1
     return None
 
 
-def _extract_shell_command_info(cmd: str) -> tuple[Optional[str], Optional[str]]:
-    """Extract the meaningful command pattern and working directory from a shell command.
+def _unquoted(segment: str) -> str:
+    """The segment with quoted and escaped text replaced by "_".
 
-    Handles compound commands (&&, ||, ;, |) by identifying the primary
-    command being executed and any cd commands that change the working directory.
-    Also detects command execution wrappers (find -exec, xargs, sh -c) and extracts
-    the actual command being executed.
+    POSIX quoting; on Windows only double quotes (cmd.exe). With unbalanced quotes the
+    segment is returned as is, so nothing is hidden.
+    """
+    posix = platform.system() != "Windows"
+    out: List[str] = []
+    quote: Optional[str] = None
+    i = 0
+    while i < len(segment):
+        ch = segment[i]
+        if quote:
+            if ch == quote:
+                quote = None
+                out.append("_")
+            elif posix and quote == '"' and ch == "\\":
+                i += 1
+        elif posix and ch == "\\":
+            out.append("_")
+            i += 1
+        elif ch == '"' or (posix and ch == "'"):
+            quote = ch
+        else:
+            out.append(ch)
+        i += 1
+    return segment if quote else "".join(out)
 
-    Args:
-        cmd: The shell command string
 
-    Returns:
-        Tuple of (command_pattern, working_directory)
-        - command_pattern: The primary command name (e.g., 'python')
-        - working_directory: The directory if cd is used, None otherwise
+def _writes_file(segment: str) -> bool:
+    """True if the segment redirects output to a file (> f, >> f, &> f, 2> f, >| f).
+
+    Redirects to another stream (2>&1, >&2) or to /dev/null are fine.
+    """
+    for dup, target in _REDIRECT.findall(_unquoted(segment)):
+        if dup and (target.isdigit() or target == "-"):
+            continue  # >&2, 2>&1, >&-
+        if target.lower() in _HARMLESS_REDIRECT_TARGETS:
+            continue
+        return True
+    return False
+
+
+# Commands that can delete, move, or change a file named on their command line
+_FILE_CHANGING_COMMANDS = {
+    "rm", "mv", "cp", "truncate", "shred", "tee", "dd", "touch", "ln", "install",
+    "rsync", "chmod", "chown", "del", "erase", "move", "copy", "ren", "rename",
+}  # fmt: skip
+
+
+def _modifies_audit_log(cmd: str) -> bool:
+    """True if a command names audit.log and redirects output or uses a command
+    that changes files (rm, mv, truncate, sed -i, ...). Reading it (tail, grep) is fine.
+
+    This catches mistakes, not a determined agent: a command that never spells
+    out "audit.log" (audit.lo?, a variable, rm -r ~/.patchpal) isn't caught. The
+    file tools block writes to the log by its real path (see _check_not_audit_log).
+    """
+    if "audit.log" not in cmd:
+        return False
+    for segment in _split_shell_segments(cmd, honor_quotes=True):
+        if "audit.log" not in segment:
+            continue
+        if _writes_file(segment):
+            return True
+        tokens = segment.split()
+        names = {token.split("/")[-1].lower() for token in tokens}
+        if names & _FILE_CHANGING_COMMANDS:
+            return True
+        if names & {"sed", "perl"} and any(token.startswith("-i") for token in tokens):
+            return True
+    return False
+
+
+def _awk_runs_or_writes(tokens: List[str], segment: str) -> bool:
+    """True if an awk command can run commands or write files.
+
+    Errs toward asking: a comparison such as $1 > 5 also counts.
+    """
+    if tokens[0].split("/")[-1].lower() not in _AWK_NAMES:
+        return False
+    if any(token.startswith(_AWK_RISKY_FLAGS) for token in tokens[1:]):
+        return True
+    lower = segment.lower()
+    return any(text in lower for text in _AWK_RISKY_TEXT)
+
+
+def _is_vouchable(segment: str, tokens: List[str]) -> bool:
+    """False if no grant for the command's name can vouch for the segment.
+
+    That's when it runs a command substitution ($(...), backticks, <(...)), writes a
+    file through a redirect, is an awk program that can run commands or write files,
+    or names a sensitive file (.env, credentials, SSH keys).
+    """
+    if any(marker in segment for marker in _SUBSTITUTION_MARKERS):
+        return False
+    if _names_sensitive_file(tokens):
+        return False
+    return not (_writes_file(segment) or _awk_runs_or_writes(tokens, segment))
+
+
+def _names_sensitive_file(tokens: List[str]) -> bool:
+    """True if a token is a path to a sensitive file the file tools refuse to open
+    (see SENSITIVE_PATTERNS), so even a read-only command such as cat asks first.
+
+    Matches whole path components ("cat .env" and "head ~/.aws/credentials", but not
+    "README.environment.md"), plus .env variants such as .env.staging. This catches
+    the agent reading credentials by accident or in the open; a command that never
+    spells out the name (cat .e*, a variable) isn't caught here.
+    """
+    for token in tokens:
+        path = token.strip("'\"").replace("\\", "/").lower()
+        if "=" in path and not path.startswith(("/", ".", "~")):
+            path = path.split("=", 1)[1]  # --env-file=.env, KEY=.env
+        if not path:
+            continue
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        if name == ".env" or name.startswith(".env."):
+            return True
+        for pattern in common.SENSITIVE_PATTERNS:
+            if path == pattern or path.endswith("/" + pattern) or name == pattern:
+                return True
+    return False
+
+
+def _find_parts(
+    segment: str, tokens: List[str], working_dir: Optional[str], vouchable: bool
+) -> List["ShellPart"]:
+    """Parts of a find command: one for every command it runs (-exec, -execdir, -ok,
+    -okdir), and find itself unless it only runs them. find never gets a grant's
+    approval if it deletes or writes files (-delete, -fprint, -fls ...).
 
     Examples:
-        >>> _extract_shell_command_info("pytest tests/")
-        ('pytest', None)
-        >>> _extract_shell_command_info("cd /tmp && python script.py")
-        ('python', '/tmp')
-        >>> _extract_shell_command_info("cd src && ls -la | grep test")
-        ('ls', 'src')
-        >>> _extract_shell_command_info("find . -exec sed -i 's/a/b/g' {} +")
-        ('sed', None)
-        >>> _extract_shell_command_info("xargs rm -rf")
-        ('rm', None)
+        >>> [p.name for p in _find_parts("", "find . -exec grep -q x {} ; -exec rm {} ;".split(), None, True)]
+        ['grep -q', 'rm']
     """
-    if not cmd or not cmd.strip():
-        return None, None
+    parts: List[ShellPart] = []
+    i = 1
+    while i < len(tokens):
+        if tokens[i].lower() in _FIND_EXEC_ACTIONS:
+            end = i + 1
+            while end < len(tokens) and tokens[end] not in _FIND_EXEC_END:
+                end += 1
+            run = tokens[i + 1 : end]
+            if run:
+                parts.append(ShellPart(_command_name(run), " ".join(run), working_dir, vouchable))
+            i = end
+        i += 1
 
-    # First, check for command execution wrappers that delegate to other commands
-    # These are security-sensitive because they can bypass the harmless command list
-    cmd_lower = cmd.strip().lower()
+    writes = any(token.lower() in _FIND_WRITE_ACTIONS for token in tokens)
+    if writes or not parts:
+        parts.insert(0, ShellPart("find", segment, working_dir, vouchable and not writes))
+    return parts
 
-    # powershell -Command or pwsh -Command: extract the PowerShell cmdlet
-    # Examples: powershell -Command "Get-ChildItem", pwsh -c "Select-String"
-    # IMPORTANT: Check this BEFORE sh -c to avoid matching "sh -c" inside "pwsh -Command"
-    # Check longer patterns first to avoid substring matching issues
-    for ps_prefix in ["powershell -command", "pwsh -command", "powershell -c", "pwsh -c"]:
-        if cmd_lower.startswith(ps_prefix):
-            # Find what comes after the -Command/-c flag
-            idx = len(ps_prefix)
-            remainder = cmd[idx:].strip()
-            # The command is usually in quotes, extract first token
-            if remainder:
-                # Remove leading and trailing quotes
-                remainder = remainder.strip("\"'")
-                tokens = remainder.split()
-                if tokens:
-                    # PowerShell cmdlets are case-insensitive, return in lowercase for matching
-                    first_token = tokens[0].lower()
-                    return first_token, None
 
-    # sh -c, bash -c, etc.: extract the command string
-    for shell_cmd in ["sh -c", "bash -c", "zsh -c", "ksh -c", "dash -c"]:
-        if shell_cmd in cmd_lower:
-            # Find what comes after the -c flag
-            idx = cmd_lower.index(shell_cmd) + len(shell_cmd)
-            remainder = cmd[idx:].strip()
-            # The command is usually in quotes, extract first token and possibly flag
-            if remainder:
-                # Remove leading quotes
-                remainder = remainder.lstrip("\"'")
-                tokens = remainder.split()
-                if tokens:
-                    first_token = tokens[0]
-                    # Check if there's a flag (e.g., sed -n)
-                    if len(tokens) > 1 and tokens[1].startswith("-"):
-                        first_token = f"{first_token} {tokens[1]}"
-                    return first_token, None
+# A heredoc operator: <<WORD, <<-WORD, <<'WORD', <<"WORD" or <<\WORD, ending at a word break
+_HEREDOC_OP = re.compile(
+    r"<<(-?)[ \t]*(\\?[A-Za-z0-9_.-]+|'[^'\n]*'|\"[^\"\n]*\")(?=[\s;&|<>()]|$)"
+)
 
-    # eval: extract the command being evaluated
-    if cmd_lower.startswith("eval "):
-        remainder = cmd[5:].strip().lstrip("\"'")
-        tokens = remainder.split()
-        if tokens:
-            first_token = tokens[0]
-            # Check if there's a flag (e.g., sed -n)
-            if len(tokens) > 1 and tokens[1].startswith("-"):
-                first_token = f"{first_token} {tokens[1]}"
-            return first_token, None
+# Characters after which a word starts (so a # there begins a comment)
+_WORD_BREAKS = " \t\n\r;&|()<>"
 
-    # Shell operators that indicate compound commands
-    # Split by && and || first (they group tighter than ;)
-    # IMPORTANT: newline is also a command separator - without splitting on it, a
-    # multi-line command like "cd /tmp\npython evil.py" would be tokenized as one
-    # blob and misidentified as just "cd" (which is auto-granted as harmless),
-    # completely bypassing the permission check for the real command on the second line.
-    compound_operators = ["&&", "||", ";", "\n"]
 
-    # Split by compound operators to find all sub-commands
-    commands = [cmd]
-    for op in compound_operators:
-        new_commands = []
-        for c in commands:
-            # Split but keep track of which parts are commands
-            parts = c.split(op)
-            new_commands.extend(parts)
-        commands = new_commands
+class _Segment(NamedTuple):
+    """One simple command of a command line, with the heredocs it reads.
 
-    # Now also handle pipes within each command
-    # Pipes are different - we want the first command in a pipe chain
-    pipe_split_commands = []
-    for c in commands:
-        pipe_parts = c.split("|")
-        # For pipes, we only care about the first command (before the pipe)
-        pipe_split_commands.append(pipe_parts[0])
+    Attributes:
+        text: The command's text (heredoc bodies are not part of it)
+        heredoc: Bodies of the heredocs it reads, joined by newlines
+        expands: True if a heredoc body runs command substitutions ($(...) or
+            backticks), which the shell does when the delimiter is unquoted
+    """
 
-    commands = pipe_split_commands
+    text: str
+    heredoc: str = ""
+    expands: bool = False
 
-    # Commands that change directory or set context (not the actual operation)
-    context_commands = {"cd", "pushd", "popd"}
-    setup_commands = {"export", "set", "unset", "source", "."}
 
-    # Track if we see a cd command and what directory it goes to
-    working_dir = None
-    primary_command = None
+def _split_segments(
+    cmd: str, honor_quotes: Optional[bool] = None, heredocs: bool = True
+) -> List[_Segment]:
+    """Split a command line into simple commands; see _split_shell_segments.
 
-    for command_part in commands:
-        command_part = command_part.strip()
-        if not command_part:
+    With honor_quotes, also follows POSIX comments (# to the end of the line, where
+    quotes and separators don't count) and, with heredocs, heredocs: the body is input
+    to the command, not commands, so it isn't split. A heredoc is only recognized
+    outside (...), $[...], ${...} and backticks, where << can mean something else;
+    if one isn't terminated, heredocs are ignored and every line splits. Both
+    fallbacks may split more than the shell does, but never hide a command.
+    """
+    if honor_quotes is None:
+        honor_quotes = platform.system() != "Windows"
+    heredocs = heredocs and honor_quotes
+
+    texts: List[str] = []
+    bodies: List[str] = []
+    expands: List[bool] = []
+    buf: List[str] = []
+    quote: Optional[str] = None
+    comment = False
+    word_start = True
+    nesting: List[str] = []  # closers expected for (, $[, ${ and backticks
+    pending: list = []  # heredocs on the current line: (delimiter, strip_tabs, quoted, segment)
+    i, n = 0, len(cmd)
+
+    def end_segment():
+        texts.append("".join(buf))
+        bodies.append("")
+        expands.append(False)
+        buf.clear()
+
+    while i < n:
+        ch = cmd[i]
+        if comment and ch != "\n":
+            i += 1  # Comments run to the end of the line and are ignored, quotes and all
             continue
+        if honor_quotes:
+            if quote == "'":
+                buf.append(ch)
+                if ch == "'":
+                    quote = None
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n:
+                buf.append(cmd[i : i + 2])
+                i += 2
+                word_start = False
+                continue
+            if quote == '"':
+                buf.append(ch)
+                if ch == '"':
+                    quote = None
+                i += 1
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+                i += 1
+                word_start = False
+                continue
+            if ch == "#" and word_start:
+                comment = True
+                i += 1
+                continue
+            if heredocs and ch == "<" and cmd.startswith("<<<", i):
+                buf.append("<<<")  # A here-string, not a heredoc
+                i += 3
+                word_start = False
+                continue
+            if heredocs and ch == "<" and not nesting and cmd.startswith("<<", i):
+                match = _HEREDOC_OP.match(cmd, i)
+                if match:
+                    word = match.group(2)
+                    quoted = word[0] in "'\"\\"
+                    delimiter = word[1:-1] if word[0] in "'\"" else word.lstrip("\\")
+                    pending.append((delimiter, match.group(1) == "-", quoted, len(texts)))
+                    buf.append(match.group(0))
+                    i = match.end()
+                    word_start = False
+                    continue
+            # Track (...), $[...], ${...} and backticks, where << isn't a heredoc
+            if ch == "`":
+                if nesting and nesting[-1] == "`":
+                    nesting.pop()
+                else:
+                    nesting.append("`")
+            elif nesting and ch == nesting[-1]:
+                nesting.pop()
+            elif ch == "(":
+                nesting.append(")")
+            elif ch in "[{" and i > 0 and cmd[i - 1] == "$":
+                nesting.append("]" if ch == "[" else "}")
 
-        tokens = command_part.split()
-        if not tokens:
+        nxt = cmd[i + 1] if i + 1 < n else ""
+        if ch == "\n":
+            comment = False
+            end_segment()
+            i += 1
+            # Heredoc bodies start on the next line, one after another
+            for delimiter, strip_tabs, quoted, index in pending:
+                lines: List[str] = []
+                while True:
+                    end = cmd.find("\n", i)
+                    line = cmd[i:] if end == -1 else cmd[i:end]
+                    if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                        i = n if end == -1 else end + 1
+                        break
+                    if end == -1:
+                        # Not terminated: ignore heredocs, so every line is checked
+                        return _split_segments(cmd, honor_quotes, heredocs=False)
+                    lines.append(line)
+                    i = end + 1
+                body = "\n".join(lines)
+                bodies[index] = f"{bodies[index]}\n{body}" if bodies[index] else body
+                if not quoted and any(marker in body for marker in ("$(", "`")):
+                    expands[index] = True
+            pending = []
+        elif ch in (";", "\r"):
+            end_segment()
+            i += 1
+        elif ch == "|":
+            end_segment()
+            i += 2 if nxt in ("|", "&") else 1  # ||, |&
+        elif ch == "&":
+            prev = cmd[i - 1] if i > 0 else ""
+            if prev in ("<", ">") or nxt == ">":  # 2>&1, <&3, &> file
+                buf.append(ch)
+                i += 1
+            else:
+                end_segment()
+                i += 2 if nxt == "&" else 1  # &&, &
+        else:
+            buf.append(ch)
+            i += 1
+        word_start = ch in _WORD_BREAKS
+
+    if quote is not None:
+        # Unbalanced quotes: split on every separator instead
+        return _split_segments(cmd, honor_quotes=False)
+    if pending:
+        # A heredoc on the last line has no body: ignore heredocs
+        return _split_segments(cmd, honor_quotes, heredocs=False)
+
+    end_segment()
+    return [_Segment(t, b, e) for t, b, e in zip(texts, bodies, expands)]
+
+
+def _split_shell_segments(cmd: str, honor_quotes: Optional[bool] = None) -> List[str]:
+    """Split a command line into simple commands on &&, ||, ;, &, |, |& and newlines.
+
+    Redirections such as 2>&1, >&2 and &> are not separators.
+
+    With honor_quotes (the default except on Windows), separators inside quotes don't
+    split and backslash escapes are honoured, as in POSIX shells; # comments and
+    heredoc bodies aren't split either (see _split_segments). On Windows (cmd.exe
+    has different quoting rules), or if the quotes are unbalanced, every separator
+    splits: this may split more than the shell does, but never hides a command.
+
+    Examples:
+        >>> _split_shell_segments("pytest -q 2>&1 | tail -1; git add x && git commit")
+        ['pytest -q 2>&1 ', ' tail -1', ' git add x ', ' git commit']
+    """
+    return [segment.text for segment in _split_segments(cmd, honor_quotes)]
+
+
+def _unwrap_shell_command(segment: str) -> Optional[str]:
+    """Return the command line that a wrapper runs (sh -c "...", eval ..., pwsh -c "..."), else None."""
+    lower = segment.lower()
+    prefixes = [f"{w} -c" for w in _SHELL_WRAPPERS] + list(_POWERSHELL_PREFIXES) + ["eval"]
+    for prefix in prefixes:
+        if lower == prefix or lower.startswith(prefix + " "):
+            inner = segment[len(prefix) :].strip()
+            if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("'", '"'):
+                inner = inner[1:-1]
+            return inner
+    return None
+
+
+class ShellPart(NamedTuple):
+    """One command of a shell command line, as checked for permission.
+
+    Attributes:
+        name: Command name for grants, lowercase (e.g. "git"; for find -exec and
+            xargs, the command they run, e.g. "grep -l")
+        command: The command's text (e.g. "git status --short"), for multi-word grants
+        working_dir: Directory set by a preceding cd, if any
+        auto_grantable: False if no grant can vouch for the command, which is then
+            asked about every time: it runs a command substitution ($(...), backticks,
+            <(...)), redirects output to a file, is an awk program that can run
+            commands or write files, is a find that deletes or writes files, or
+            wrappers nest too deeply
+    """
+
+    name: str
+    command: str
+    working_dir: Optional[str] = None
+    auto_grantable: bool = True
+
+    @property
+    def pattern(self) -> str:
+        """Grant pattern: "name@directory" after a cd, else "name" (@, not :, for C:\\ paths)."""
+        return f"{self.name}@{self.working_dir}" if self.working_dir else self.name
+
+
+def parse_shell_command(
+    cmd: str, _depth: int = 0, _working_dir: Optional[str] = None
+) -> List[ShellPart]:
+    """Break a command line into the commands that each need permission.
+
+    Every command in a chain or pipeline (&&, ||, ;, &, |, newlines) is a part, and so
+    is every command run by sh -c, bash -c, eval or powershell -Command. cd, pushd and
+    popd only set the directory of the parts after them, unless they are the only command.
+
+    Examples:
+        >>> [p.pattern for p in parse_shell_command("cd /tmp && python x.py | grep y")]
+        ['python@/tmp', 'grep@/tmp']
+        >>> [p.name for p in parse_shell_command("find . -exec grep -l x {} +; xargs rm")]
+        ['grep -l', 'rm']
+    """
+    parts: List[ShellPart] = []
+    working_dir = _working_dir
+    segments = [s._replace(text=s.text.strip()) for s in _split_segments(cmd) if s.text.strip()]
+    # A shell (sh, bash, ...) anywhere in the line may run heredoc text as commands
+    # (bash <<EOF, cat <<EOF | sh, env bash <<EOF), so then the bodies are checked too
+    runs_shell = any(
+        token.split("/")[-1].lower() in _SHELL_WRAPPERS
+        for s in segments
+        for token in s.text.split()
+    )
+    # Index of the first part whose directory is unknown, after a cd in a subshell or block
+    uncertain_from: Optional[int] = None
+
+    for seg in segments:
+        segment = seg.text
+        tokens = segment.split()
+        if seg.heredoc and runs_shell:
+            if _depth < 3:
+                parts.extend(parse_shell_command(seg.heredoc, _depth + 1, working_dir))
+            else:
+                parts.append(ShellPart(tokens[0].lower(), segment, working_dir, False))
+
+        # Check the command after leading VAR=value assignments, time, timeout, and
+        # shell keywords (if, then, do, !, {, ...). An assignment can change what the
+        # command runs (PATH=./bin ls runs ./bin/ls), so no grant can vouch for it.
+        all_tokens = list(tokens)
+        assigns = timed = keywords = False
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if _ASSIGNMENT.match(token):
+                assigns = True
+            elif token == "time":
+                timed = True
+                if i + 1 < len(tokens) and tokens[i + 1] == "-p":
+                    i += 1
+            elif token == "timeout":
+                after = _skip_timeout(tokens, i)
+                if after is None:
+                    # Unclear arguments: what it runs is unknown, so no grant can vouch
+                    assigns = True
+                    break
+                timed = True
+                i = after
+                continue
+            elif token in _SHELL_KEYWORDS or (token.endswith("()") and len(token) > 2):
+                keywords = True  # also f() of a function definition f() { ...; }
+                if token in _BLOCK_CLOSERS:
+                    # Only redirects of the whole block can follow (done < f, fi > out),
+                    # checked below with the segment
+                    i = len(tokens)
+                    break
+            elif token == "function":
+                keywords = True
+                i += 1  # and the function's name
+            elif token in ("for", "select"):
+                # for x in a b; do cmd (or for x do cmd): any command comes after "do"
+                keywords = True
+                rest = tokens[i + 1 :]
+                i = i + 2 + rest.index("do") if "do" in rest else len(tokens)
+                continue
+            elif token == "case":
+                # case WORD in: a pattern after it (*.py) rm x) is checked below
+                keywords = True
+                i += 3
+                continue
+            elif token.startswith("(") and not token.startswith("(("):
+                # A subshell: (ls && rm x) -> check ls
+                keywords = True
+                tokens[i] = token.lstrip("(")
+                continue
+            else:
+                break
+            i += 1
+        # A substitution in the skipped part still runs: for f in $(rm x) do ...
+        prefix_runs = any(m in t for t in all_tokens[:i] for m in _SUBSTITUTION_MARKERS)
+        if i >= len(tokens):
+            if keywords and not assigns and not timed:
+                # Only keywords (then, fi, done, a for header, ...) run nothing unless
+                # they hold a substitution or redirect the block (done > out.txt)
+                if _is_vouchable(segment, all_tokens) and not seg.expands:
+                    continue
+                parts.append(ShellPart(all_tokens[0].lower(), segment, working_dir, False))
+                continue
+            # Only assignments (PATH=./bin also applies to the commands after it) or time
+            vouchable = not assigns and _is_vouchable(segment, tokens)
+            parts.append(ShellPart(tokens[0].lower(), segment, working_dir, vouchable))
             continue
+        if i:
+            tokens = tokens[i:]
+            segment = " ".join(tokens)
+        auto_grantable = (
+            not assigns and not prefix_runs and not seg.expands and _is_vouchable(segment, tokens)
+        )
+        if (
+            tokens[0].startswith(("-", "("))
+            or _REDIRECT_FIRST.match(tokens[0])
+            or tokens[0].endswith(")")
+        ):
+            # Not a command name: a piece of one split where the shell wouldn't (e.g. at
+            # an escaped ; on Windows), a redirect before the command (2>/dev/null rm x),
+            # a case pattern (*.py) rm x), or nested subshells ((rm x) ), so no grant
+            # for its "name" can vouch for it
+            auto_grantable = False
 
-        first_token = tokens[0]
-
-        # If it's a cd command, extract the target directory
-        if first_token in context_commands:
-            if first_token == "cd" and len(tokens) > 1:
+        if tokens[0] in ("cd", "pushd", "popd") and auto_grantable:
+            if keywords:
+                # A cd in a subshell or after if/then/do may not apply to the commands
+                # after it, so their directory is unknown: no grant can vouch for them
+                if uncertain_from is None:
+                    uncertain_from = len(parts)
+            elif tokens[0] == "cd" and len(tokens) > 1:
                 working_dir = tokens[1]
             continue
 
-        # Skip setup commands
-        if first_token in setup_commands:
+        inner = _unwrap_shell_command(segment)
+        if inner and _depth < 3:
+            parts.extend(parse_shell_command(inner, _depth + 1, working_dir))
+            if not auto_grantable:  # e.g. sh -c "..." > file
+                parts.append(ShellPart(tokens[0].lower(), segment, working_dir, False))
+            continue
+        if inner:
+            auto_grantable = False  # wrappers nested too deeply
+
+        if tokens[0] == "find":
+            parts.extend(_find_parts(segment, tokens, working_dir, auto_grantable))
             continue
 
-        # Check if this command is an execution wrapper (find -exec, xargs, etc.)
-        # Extract the actual command being executed for security purposes
-        extracted_cmd = _extract_command_from_exec_wrapper(command_part)
-        if extracted_cmd:
-            primary_command = extracted_cmd
-            # Don't break - keep looking for cd commands that might come after
-            # But we have our primary command now
-            if working_dir is not None:
-                break
-            continue
+        name = _xargs_command(tokens) or tokens[0].lower()
+        parts.append(ShellPart(name, segment, working_dir, auto_grantable))
 
-        # This is the primary command
-        if not primary_command:
-            primary_command = first_token
-            # If we already found the primary command, we're done
-            # (don't need to look at commands after the main one)
-            if working_dir is not None or first_token not in context_commands:
-                break
+    if uncertain_from is not None:
+        parts[uncertain_from:] = [p._replace(auto_grantable=False) for p in parts[uncertain_from:]]
 
-    # If we didn't find a primary command (e.g., only "cd /tmp"), use first token
-    if not primary_command:
-        first_command = commands[0].strip() if commands else ""
-        first_token = first_command.split()[0] if first_command.split() else None
-        primary_command = first_token
+    dir_changes = [s.text for s in segments if s.text.split()[0] in ("cd", "pushd", "popd")]
+    if not parts and dir_changes:
+        # Only cd/pushd/popd: the command is the directory change itself
+        parts.append(ShellPart(dir_changes[0].split()[0].lower(), dir_changes[0], working_dir))
 
-    return primary_command, working_dir
+    return parts
 
 
 def run_shell(cmd: str) -> str:
@@ -265,26 +664,13 @@ def run_shell(cmd: str) -> str:
     Raises:
         ValueError: If command contains forbidden operations
     """
-    # Check permission before proceeding
-    permission_manager = _get_permission_manager()
-    description = f"   {cmd}"
-    # Extract meaningful command pattern and working directory, handling compound commands
-    command_name, working_dir = _extract_shell_command_info(cmd)
-
-    # Create composite pattern: "command@directory" for cd commands, just "command" otherwise
-    # Using @ separator for cross-platform compatibility (: would conflict with Windows paths like C:\temp)
-    if working_dir and command_name:
-        pattern = f"{command_name}@{working_dir}"
-    else:
-        pattern = command_name
-
-    # Pass working_dir separately for display purposes
-    if not permission_manager.request_permission(
-        "run_shell", description, pattern=pattern, context=working_dir, full_command=cmd
-    ):
+    # Every command in a chain, pipeline or sh -c must be approved on its own
+    if not _get_permission_manager().request_shell_permission(cmd, parse_shell_command(cmd)):
         return "Operation cancelled by user."
 
-    _operation_limiter.check_limit(f"run_shell({cmd[:50]}...)")
+    # Pass the full command so the audit log records it (shortened there only
+    # if PATCHPAL_AUDIT_LOG_FULL isn't set)
+    _operation_limiter.check_limit(f"run_shell({cmd})")
 
     # Check for dangerous tokens (privilege escalation commands)
     # Token-based matching: splits command and checks each token
@@ -324,6 +710,19 @@ def run_shell(cmd: str) -> str:
             except Exception:
                 pass  # Don't fail if audit logging fails
             raise ValueError(error_msg)
+
+    if _modifies_audit_log(cmd):
+        try:
+            from patchpal.tools.audit import log_action_blocked
+
+            log_action_blocked(
+                tool_name="run_shell",
+                description=f"Shell command: {cmd[:100]}",
+                reason="audit_log",
+            )
+        except Exception:
+            pass  # Don't fail if audit logging fails
+        raise ValueError(f"Blocked command that modifies the audit log: {cmd}")
 
     result = subprocess.run(
         cmd,

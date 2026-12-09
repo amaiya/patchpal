@@ -34,25 +34,15 @@ def test_memory_template_content():
     assert "---" in MEMORY_TEMPLATE
 
 
-def test_memory_file_creation(temp_memory_dir, monkeypatch):
-    """Test that MEMORY.md is created with template if it doesn't exist."""
-    memory_path = temp_memory_dir / "MEMORY.md"
-
-    # Ensure file doesn't exist
-    assert not memory_path.exists()
-
-    # Trigger creation by importing (which calls _ensure_memory_file)
+def test_memory_file_not_created(temp_memory_dir, monkeypatch):
+    """Resolving the MEMORY.md path doesn't create the file."""
     from patchpal.tools.common import _ensure_memory_file
 
-    # Mock PATCHPAL_DIR for the function
     monkeypatch.setattr("patchpal.tools.common.PATCHPAL_DIR", temp_memory_dir)
-    created_path = _ensure_memory_file()
+    path = _ensure_memory_file()
 
-    # Verify file was created
-    assert created_path.exists()
-    content = created_path.read_text(encoding="utf-8")
-    assert "# Project Memory" in content
-    assert "---" in content
+    assert path == temp_memory_dir / "MEMORY.md"
+    assert not path.exists()
 
 
 def test_memory_file_not_overwritten(temp_memory_dir, monkeypatch):
@@ -132,55 +122,44 @@ This is a FastAPI project with PostgreSQL backend.
     assert memory_msg.get("metadata", {}).get("is_memory") is True
 
 
-def test_memory_content_detection_threshold(temp_memory_dir, monkeypatch):
-    """Test that content detection uses 10-char threshold correctly."""
+def test_memory_content_detection(temp_memory_dir, monkeypatch):
+    """Anything beyond the template counts as content, even a short note."""
     memory_path = temp_memory_dir / "MEMORY.md"
-
-    # Test: exactly 10 chars (should be detected as empty)
-    content_10_chars = """# Project Memory
-
----
-
-0123456789"""
-    memory_path.write_text(content_10_chars, encoding="utf-8")
     monkeypatch.setattr("patchpal.tools.common.MEMORY_FILE", memory_path)
 
-    agent1 = create_agent()
+    # Template plus whitespace is still empty
+    memory_path.write_text(MEMORY_TEMPLATE + "\n\n  \n", encoding="utf-8")
+    assert "currently empty" in create_agent().messages[0]["content"]
 
-    # Should show "currently empty" message (threshold is >10, not >=10)
-    assert "currently empty" in agent1.messages[0]["content"]
-
-    # Test: 11 chars (should be detected as populated)
-    content_11_chars = """# Project Memory
-
----
-
-01234567890"""
-    memory_path.write_text(content_11_chars, encoding="utf-8")
-
-    agent2 = create_agent()
-
-    # Should show full content
-    assert "from MEMORY.md" in agent2.messages[0]["content"]
-    assert "01234567890" in agent2.messages[0]["content"]
+    # A short note after the template is loaded
+    memory_path.write_text(MEMORY_TEMPLATE + "Use uv", encoding="utf-8")
+    content = create_agent().messages[0]["content"]
+    assert "from MEMORY.md" in content
+    assert "Use uv" in content
 
 
-def test_memory_missing_separator(temp_memory_dir, monkeypatch):
-    """Test that missing separator is handled correctly."""
+def test_memory_without_separator_is_loaded(temp_memory_dir, monkeypatch):
+    """A hand-written MEMORY.md with no template or "---" is loaded."""
     memory_path = temp_memory_dir / "MEMORY.md"
-
-    # Create file without "---" separator
-    no_separator = """# Project Memory
-
-This has no separator but has content."""
-    memory_path.write_text(no_separator, encoding="utf-8")
-
+    memory_path.write_text("# Notes\n\nRun tests with pytest -q", encoding="utf-8")
     monkeypatch.setattr("patchpal.tools.common.MEMORY_FILE", memory_path)
 
-    agent = create_agent()
+    content = create_agent().messages[0]["content"]
 
-    # Should be treated as empty (no content after separator)
-    assert "currently empty" in agent.messages[0]["content"]
+    assert "from MEMORY.md" in content
+    assert "pytest -q" in content
+
+
+def test_missing_memory_file(temp_memory_dir, monkeypatch):
+    """With no MEMORY.md, the agent is told where it would go, as for the empty template."""
+    memory_path = temp_memory_dir / "MEMORY.md"
+    monkeypatch.setattr("patchpal.tools.common.MEMORY_FILE", memory_path)
+
+    content = create_agent().messages[0]["content"]
+
+    assert "currently empty" in content
+    assert str(memory_path) in content
+    assert not memory_path.exists()
 
 
 def test_memory_file_read_error(temp_memory_dir, monkeypatch, caplog):
@@ -250,19 +229,47 @@ This project uses emojis 🚀 and international characters:
     assert "مرحبا" in memory_msg
 
 
-def test_memory_creation_failure_graceful(temp_memory_dir, monkeypatch, caplog):
-    """Test that MEMORY.md creation failure is handled gracefully."""
-    from patchpal.tools.common import _ensure_memory_file
+def test_compaction_preserves_memory_message(temp_memory_dir, monkeypatch):
+    """Compaction must not summarize away MEMORY.md (it's loaded once and never restored)."""
+    from unittest.mock import MagicMock
 
-    # Mock write_text to raise an exception
-    def mock_write_error(*args, **kwargs):
-        raise PermissionError("Cannot write file")
+    memory_path = temp_memory_dir / "MEMORY.md"
+    memory_path.write_text(
+        "# Project Memory\n\n---\n\nThis is a FastAPI project with PostgreSQL backend.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("patchpal.tools.common.MEMORY_FILE", memory_path)
 
-    with patch.object(Path, "write_text", side_effect=mock_write_error):
-        monkeypatch.setattr("patchpal.tools.common.PATCHPAL_DIR", temp_memory_dir)
+    agent = create_agent()
+    memory_msg = agent.messages[0]
+    assert memory_msg.get("metadata", {}).get("is_memory") is True
 
-        # Should not raise exception
-        result = _ensure_memory_file()
+    # Mirror the live-test sequence: memory + 2 turns (second with two tool results) + a 3rd turn
+    agent.messages += [
+        {"role": "user", "content": "list files"},
+        {"role": "assistant", "content": "", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "1", "name": "run_shell", "content": "ls output"},
+        {"role": "assistant", "content": "answer 1"},
+        {"role": "user", "content": "what does this repo do?"},
+        {"role": "assistant", "content": "", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "2", "name": "read_file", "content": "README"},
+        {"role": "tool", "tool_call_id": "3", "name": "run_shell", "content": "pyproject"},
+        {"role": "assistant", "content": "answer 2"},
+        {"role": "user", "content": "capital of France?"},
+        {"role": "assistant", "content": "Paris."},
+    ]
 
-        # Should return the path even if creation failed
-        assert result == temp_memory_dir / "MEMORY.md"
+    summary = {"role": "assistant", "content": "[COMPACTION SUMMARY]\n\nsummary"}
+    agent.context_manager.create_compaction = MagicMock(return_value=(summary, "summary"))
+    agent._perform_auto_compaction()
+
+    # Memory was not sent for summarization
+    summarized = agent.context_manager.create_compaction.call_args[0][0]
+    assert all(not m.get("metadata", {}).get("is_memory") for m in summarized)
+
+    # Memory is first, followed by the summary and the last 2 turns
+    assert agent.messages[0] is memory_msg
+    assert agent.messages[1] is summary
+    assert agent.messages[2]["content"] == "what does this repo do?"
+    assert agent.messages[-1]["content"] == "Paris."
+    assert sum(1 for m in agent.messages if m.get("metadata", {}).get("is_memory")) == 1

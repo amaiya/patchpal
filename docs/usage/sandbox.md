@@ -1,3 +1,7 @@
+---
+description: "Run PatchPal in an isolated Docker or Podman container with an ephemeral filesystem, network restrictions, and resource limits for safer AI agent use."
+---
+
 # Sandbox Mode
 
 **Sandbox mode** runs PatchPal inside an isolated Docker or Podman container, providing security boundaries for AI agent operations. This is the **recommended** way to run PatchPal, especially for autopilot mode or when working with untrusted code.
@@ -11,7 +15,7 @@ patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-4-5
 # Autopilot mode
 patchpal-sandbox --env-file .env -- autopilot --prompt-file task.md
 
-# With local Ollama (requires --host-network)
+# With local Ollama (see Local Models below for other setups)
 patchpal-sandbox --host-network -- --model ollama_chat/glm-4.7-flash:q4_K_M
 ```
 
@@ -149,7 +153,31 @@ In autopilot mode, permissions are automatically disabled for safety. See [Autop
 
 ### Local Models (Ollama)
 
-When using local Ollama models, use `--host-network` to access the host's Ollama service:
+How to reach a local Ollama depends on where Ollama and `patchpal-sandbox` run, and on whether you use `--restrict-network`. Find your setup:
+
+| Ollama runs on | `patchpal-sandbox` runs on | Without `--restrict-network` | With `--restrict-network` |
+|---|---|---|---|
+| Windows | WSL (rootless Podman) | [`--host-network`](#host-network-no-network-restrictions) | [`allow_host_loopback`](#with-network-restrictions) (Podman before 6) |
+| Windows | Windows (Podman machine) | [`--host-network`](#host-network-no-network-restrictions) | [`host.containers.internal`](#with-network-restrictions) (needs `OLLAMA_HOST=0.0.0.0`) |
+| Linux | Linux (rootless Podman) | [`--host-network`](#host-network-no-network-restrictions) | [`allow_host_loopback`](#with-network-restrictions) (Podman before 6) |
+| Linux | Linux (Docker) | [`--host-network`](#host-network-no-network-restrictions) | [`172.17.0.1`](#with-network-restrictions) (needs `OLLAMA_HOST=0.0.0.0`) |
+| Windows | Docker Desktop | [`host.docker.internal`](#docker-desktop-no-network-restrictions) (may need `OLLAMA_HOST=0.0.0.0`) | [`host.docker.internal`](#with-network-restrictions) (may need `OLLAMA_HOST=0.0.0.0`) |
+
+`--host-network` and `allow_host_loopback` reach Ollama on its default address (`127.0.0.1`), so Ollama needs no configuration. `OLLAMA_HOST=0.0.0.0` makes Ollama listen on all network interfaces, which lets other machines reach it too (see the warning under Option 2 in [With network restrictions](#with-network-restrictions)).
+
+**Podman 6:** `slirp4netns` is removed in Podman 6. Rootless Podman uses `pasta` instead (the default since Podman 5), and the `allow_host_loopback` option below doesn't apply to it. `pasta` has a `--map-host-loopback` option that is the likely equivalent, but it hasn't been tested with PatchPal (see Option 1 below). Check your version with `podman --version`.
+
+The Windows rows need WSL mirrored networking: add `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig` and restart WSL. This shares `localhost` between Windows and WSL, including the WSL2 VM that Podman uses on Windows.
+
+`OLLAMA_API_BASE` (and `HOSTED_VLLM_API_BASE` for vLLM) is passed into the container. With `--restrict-network`, it's also auto-detected, and the firewall allows only that host and port.
+
+Set the context window on the Ollama server (`OLLAMA_CONTEXT_LENGTH`), not in the container, and set `PATCHPAL_CONTEXT_LIMIT` to match it. `PATCHPAL_*` variables are passed into the container. See [Small Context Windows](../context-management.md#small-context-windows-tinyagent).
+
+The examples use bash syntax. In the Windows Command Prompt, use `set VAR=value` instead of `export VAR=value`. In PowerShell, use `$env:VAR = "value"`. Write commands on one line, since `\` line breaks only work in bash.
+
+#### Host network (no network restrictions)
+
+When Ollama runs on the same computer, `--host-network` lets the container reach it on `localhost`. Don't set `OLLAMA_API_BASE`.
 
 ```bash
 patchpal-sandbox --host-network -- --model ollama_chat/glm-4.7-flash:q4_K_M
@@ -160,7 +188,56 @@ patchpal-sandbox --host-network -- autopilot \
   --prompt-file task.md
 ```
 
-**Note**: `--host-network` shares the host's network stack with the container (required for `localhost:11434` access). This bypasses network isolation - only use with trusted local models.
+**Note**: `--host-network` shares the host's network stack with the container. This bypasses network isolation - only use with trusted local models. On macOS, containers run in a VM, so `--host-network` reaches the VM's localhost rather than the Mac's, and won't find Ollama.
+
+#### Docker Desktop (no network restrictions)
+
+Docker Desktop provides `host.docker.internal` to reach the host. It isn't available by default with Docker on Linux. Untested: it may work with Ollama on its default `127.0.0.1`, or Ollama may need to listen on all interfaces (`OLLAMA_HOST=0.0.0.0`, see the warning under Option 2 below). To check, run `curl http://host.docker.internal:11434` inside a container; it prints `Ollama is running` if Ollama is reachable.
+
+```bash
+export OLLAMA_API_BASE=http://host.docker.internal:11434
+patchpal-sandbox -- --model ollama_chat/qwen3.5:4b
+```
+
+#### With network restrictions
+
+`--host-network` can't be combined with `--restrict-network`, because the firewall would apply to the host's network. The container needs another way to reach Ollama.
+
+**Option 1: `allow_host_loopback` (rootless Podman before Podman 6).** The container reaches localhost at `10.0.2.2`, and Ollama stays on `127.0.0.1`, so nothing is exposed to your network:
+
+```bash
+export OLLAMA_API_BASE=http://10.0.2.2:11434
+patchpal-sandbox --network slirp4netns:allow_host_loopback=true \
+  --restrict-network -- --model ollama_chat/qwen3.5:4b
+```
+
+- Tested with Ollama on Windows and rootless Podman 3.4.4 in WSL, with mirrored networking. In WSL, `10.0.2.2` leads to WSL's localhost, which mirrored networking shares with Windows.
+- This uses `slirp4netns`. Podman 5 defaults to `pasta`, so `slirp4netns` must be installed separately, and Podman 6 removes it. Check your version with `podman --version`.
+- **Podman 6 (untested):** `pasta`'s `--map-host-loopback ADDR` option makes `ADDR` in the container lead to the host's localhost, which should serve the same purpose. Podman passes `pasta` options after `pasta:`, separated by commas. Pick an address that isn't otherwise used inside the container (not `169.254.1.2`, which Podman uses for `host.containers.internal`), and set `OLLAMA_API_BASE` to it. For example:
+
+  ```bash
+  export OLLAMA_API_BASE=http://169.254.1.10:11434
+  patchpal-sandbox --network pasta:--map-host-loopback,169.254.1.10 \
+    --restrict-network -- --model ollama_chat/qwen3.5:4b
+  ```
+
+  This hasn't been tested with PatchPal. If you try it, run with `--test-restrictions` first to check that Ollama is reachable.
+- On Linux with rootless Podman before 6 and Ollama on the same machine, it's expected to work the same way, but this hasn't been tested.
+
+> **Warning:** `allow_host_loopback` lets the container reach every service listening on localhost (in WSL and, with mirrored networking, on Windows). Only use it with `--restrict-network`, which allows only the port in `OLLAMA_API_BASE`.
+
+**Option 2: expose Ollama to the container network (other setups, untested).** Ollama must listen on an address the container can reach. By default it listens only on `127.0.0.1`, so `host.containers.internal` gets `Connection refused` when Ollama runs on Windows (`host.docker.internal` may too, untested). One way is to listen on all interfaces (`OLLAMA_HOST=0.0.0.0`):
+
+```bash
+# Podman: http://host.containers.internal:11434
+# Docker Desktop: http://host.docker.internal:11434
+# Docker on Linux: http://172.17.0.1:11434 (check with: ip -4 addr show docker0)
+# Ollama on Windows: http://<windows-ip>:11434
+export OLLAMA_API_BASE=http://host.containers.internal:11434
+patchpal-sandbox --restrict-network -- --model ollama_chat/qwen3.5:4b
+```
+
+> **Warning:** Ollama has no authentication. With `OLLAMA_HOST=0.0.0.0`, anyone who can reach your machine on port 11434 can use your models and manage them through Ollama's API. Use a host firewall to allow port 11434 only from the container network, or use `--host-network` without `--restrict-network` instead.
 
 ## Network Restrictions
 
@@ -210,7 +287,10 @@ Custom endpoints are also detected from variables like:
 - `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENAI_ENDPOINT`
 - `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_BASE`
 - `AWS_BEDROCK_ENDPOINT`, `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`
+- `OLLAMA_API_BASE`, `HOSTED_VLLM_API_BASE` (local servers)
 - Any `*_BASE_URL`, `*_API_BASE`, `*_ENDPOINT` pattern
+
+Each endpoint is allowed on its own port: 443 for `https://`, 80 for `http://`, or the port in the URL (e.g., `http://host.containers.internal:11434` allows port 11434).
 
 ### Testing Network Restrictions
 
@@ -291,25 +371,27 @@ For maximum security:
 - Use restrictive IAM policies (minimum required permissions)
 - Monitor AWS CloudTrail for unexpected API calls
 
-#### Firewall tamper-resistance
+#### Firewall and mount tamper-resistance
 
 The agent process runs as `root` inside the container. Setting up the iptables
-firewall requires network-admin privileges (`CAP_NET_ADMIN`), and if the agent
-retained that privilege it could simply flush the firewall (`iptables -F OUTPUT`)
-and bypass `--restrict-network`.
+firewall requires network-admin privileges (`CAP_NET_ADMIN`). If the agent
+kept that privilege, it could flush the firewall (`iptables -F OUTPUT`) and
+bypass `--restrict-network`.
 
-To prevent this, the sandbox configures the firewall **first** (as root with the
-required capability) and then **permanently drops `CAP_NET_ADMIN`/`CAP_NET_RAW`**
-(via `setpriv`) before launching the agent. The capabilities are removed from the
-inheritable and bounding sets so they cannot be re-raised. The firewall rules stay
-in force for the whole session, but the agent can no longer modify netfilter — so
-the network restrictions are enforced, not merely advisory.
+To prevent this, the sandbox configures the firewall **first** and then
+**permanently drops** `CAP_NET_ADMIN`, `CAP_SYS_ADMIN`, and other administrative
+capabilities (via `setpriv`) before launching the agent. They're removed from the
+inheritable and bounding sets, so they can't be raised again. The firewall rules
+stay in force for the whole session, but the agent can't change them, and it
+can't unmount or remount filesystems either (for example, to make the read-only
+`~/.aws` mount writable). The agent keeps the container's standard capabilities,
+so tools like git and pip work as usual.
 
 > **Note on rootless Podman**: granting `CAP_NET_ADMIN` to a rootless container is
-> not always sufficient to run iptables, so the sandbox falls back to `--privileged`
-> for the brief firewall-setup phase. Those elevated privileges are only held while
-> the (sandbox-controlled) setup script runs; they are dropped before any agent code
-> executes. On Docker/rootful Podman, only `--cap-add=NET_ADMIN` is used.
+> not always sufficient to run iptables, so the sandbox runs the container with
+> `--privileged`. The extra capabilities this grants are dropped along with
+> `CAP_NET_ADMIN` before any agent code runs. On Docker and rootful Podman, only
+> `--cap-add=NET_ADMIN` is used.
 
 ## Advanced Options
 
@@ -488,7 +570,6 @@ patchpal-sandbox --env-file .env -- autopilot --prompt-file task.md
 ✅ Automatic container setup
 ✅ Pre-built image (fast startup)
 ✅ Auto-detects runtime (Podman/Docker)
-✅ Auto-configures Ollama context
 ✅ Auto-mounts custom tools
 ✅ Auto-mounts SSL certs
 ✅ Network restriction support
@@ -544,7 +625,7 @@ docker run -it --rm \
 | Production automation | ✅ **YES** |
 | Personal projects | ⚠️ Optional (adds defense-in-depth) |
 | Trusted code + human oversight | ⚠️ Optional |
-| Local models only (Ollama) | ❌ NO (requires `--host-network`) |
+| Local models only (Ollama) | ⚠️ Optional (see [Local Models](#local-models-ollama) for which setups support it) |
 
 ## Examples
 

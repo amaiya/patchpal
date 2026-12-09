@@ -11,10 +11,49 @@ Usage:
 """
 
 import argparse
+import getpass
 import os
+import re
 import shutil
 import subprocess
 import sys
+
+# Capabilities dropped before the agent starts with --restrict-network. This
+# includes CAP_NET_ADMIN (iptables) and CAP_SYS_ADMIN (mount/umount), plus the
+# rest of what rootless Podman's --privileged adds beyond the container
+# runtime's defaults. Dropping a capability that isn't held is a no-op, so this
+# works whether the container has --cap-add=NET_ADMIN or --privileged. (Keeping
+# a fixed list with "-all,+..." would fail where a listed capability, such as
+# mknod on Podman, isn't granted.)
+AGENT_DROPPED_CAPS = ",".join(
+    "-" + cap
+    for cap in (
+        "net_admin",
+        "net_raw",
+        "sys_admin",
+        "sys_module",
+        "sys_rawio",
+        "sys_ptrace",
+        "sys_boot",
+        "sys_time",
+        "sys_pacct",
+        "sys_nice",
+        "sys_resource",
+        "sys_tty_config",
+        "mac_admin",
+        "mac_override",
+        "syslog",
+        "dac_read_search",
+        "linux_immutable",
+        "ipc_lock",
+        "lease",
+        "wake_alarm",
+        "block_suspend",
+        "perfmon",
+        "bpf",
+        "checkpoint_restore",
+    )
+)
 
 
 def load_env_file(env_file):
@@ -119,6 +158,33 @@ def is_interactive_command(patchpal_args):
     return True
 
 
+def parse_allowed_url(url):
+    """Split an allowed URL into (hostname, port) for the firewall.
+
+    The port defaults to 443 for https and 80 for http. A URL without a scheme is
+    treated as https. An explicit port (e.g., http://host.containers.internal:11434
+    for a local Ollama server) is kept, so non-HTTPS endpoints can be allowed.
+
+    Returns:
+        tuple: (hostname, port), or (None, None) if the URL has no valid hostname or port
+    """
+    from urllib.parse import urlsplit
+
+    if "://" not in url:
+        url = f"https://{url}"
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None, None
+    hostname = parts.hostname
+    if not hostname:
+        return None, None
+    if port is None:
+        port = 80 if parts.scheme == "http" else 443
+    return hostname, port
+
+
 def detect_llm_endpoints_from_env():
     """Detect LLM provider API endpoints from environment variables.
 
@@ -165,6 +231,9 @@ def detect_llm_endpoints_from_env():
         "TOGETHER_API_BASE",
         "REPLICATE_API_BASE",
         "HUGGINGFACE_API_BASE",
+        # Local servers (e.g., OLLAMA_API_BASE=http://host.containers.internal:11434)
+        "OLLAMA_API_BASE",
+        "HOSTED_VLLM_API_BASE",
     ]
 
     for env_var in custom_endpoint_vars:
@@ -299,23 +368,27 @@ echo "=== Setting up network restrictions ==="
 ALLOWED_IPS=""
 """
 
-    # Add URL resolution for each allowed URL
+    # Add URL resolution for each allowed URL. Each resolved IP is paired with its
+    # URL's port ("IP PORT" per line), so non-HTTPS endpoints like a local Ollama
+    # server (port 11434) can be allowed alongside HTTPS APIs (port 443).
     for url in allowed_urls:
+        hostname, port = parse_allowed_url(url)
+        # Hostnames are interpolated into the shell script, so only allow safe characters
+        if not hostname or not re.fullmatch(r"[A-Za-z0-9.\-]+", hostname):
+            print(f"⚠️  Warning: Skipping invalid allowed URL: {url!r}", file=sys.stderr)
+            continue
         script += f"""
-# Resolve: {url}
-URL="{url}"
-HOSTNAME="${{URL#https://}}"
-HOSTNAME="${{HOSTNAME#http://}}"
-HOSTNAME="${{HOSTNAME%%/*}}"
+# Resolve: {hostname} (port {port})
+HOSTNAME="{hostname}"
 echo "Resolving: $HOSTNAME"
 IPS=$(getent hosts "$HOSTNAME" | awk '{{ print $1 }}' || true)
 if [ -z "$IPS" ]; then
     echo "  WARNING: Could not resolve $HOSTNAME"
 else
-    echo "$IPS" | while read -r IP; do
+    while read -r IP; do
         echo "  Resolved: $IP"
-    done
-    ALLOWED_IPS="$ALLOWED_IPS$IPS"$'\\n'
+        ALLOWED_IPS="$ALLOWED_IPS$IP {port}"$'\\n'
+    done <<< "$IPS"
 fi
 """
 
@@ -402,13 +475,13 @@ iptables -A OUTPUT -d 127.0.0.1/8 -j ACCEPT
 # Allow IPv6 localhost (if IPv6 is available)
 ip6tables -A OUTPUT -d ::1/128 -j ACCEPT 2>/dev/null || true
 
-# Allow each resolved IP
+# Allow each resolved IP on its URL's port
 if [ -n "$ALL_ALLOWED_IPS" ]; then
     echo "Allowed IPs:"
-    while IFS= read -r IP; do
+    while read -r IP PORT; do
         if [ -n "$IP" ]; then
-            echo "  $IP (HTTPS)"
-            iptables -A OUTPUT -d $IP -p tcp --dport 443 -j ACCEPT
+            echo "  $IP (port $PORT)"
+            iptables -A OUTPUT -d $IP -p tcp --dport $PORT -j ACCEPT
         fi
     done <<< "$ALL_ALLOWED_IPS"
 else
@@ -451,13 +524,17 @@ echo ""
 # Test 2: Allowed URLs (should succeed)
 """
         for url in allowed_urls:
-            hostname = url.replace("https://", "").replace("http://", "").split("/")[0]
+            hostname, port = parse_allowed_url(url)
+            if not hostname or not re.fullmatch(r"[A-Za-z0-9.\-]+", hostname):
+                continue
+            scheme = "https" if port == 443 else "http"
+            target = f"{hostname}" if port in (80, 443) else f"{hostname}:{port}"
             script += f"""
-echo "Test 2: Attempting to reach {hostname} (should be ALLOWED):"
-if curl -m 10 -s -I https://{hostname} > /dev/null 2>&1; then
-    echo "  ✓ PASSED: {hostname} accessible as expected"
+echo "Test 2: Attempting to reach {target} (should be ALLOWED):"
+if curl -m 10 -s -I {scheme}://{target} > /dev/null 2>&1; then
+    echo "  ✓ PASSED: {target} accessible as expected"
 else
-    echo "  ⚠ WARNING: {hostname} not reachable (may be a network issue)"
+    echo "  ⚠ WARNING: {target} not reachable (may be a network issue)"
 fi
 echo ""
 """
@@ -501,29 +578,12 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
 
     ensure_podman_machine(runtime)
 
-    # Detect model from patchpal args to set appropriate context length
+    # Detect model from patchpal args (used for display in the container startup script)
     model_name = None
     for i, arg in enumerate(patchpal_args):
         if arg == "--model" and i + 1 < len(patchpal_args):
             model_name = patchpal_args[i + 1]
             break
-
-    # Set OLLAMA_CONTEXT_LENGTH if using Ollama and not already set
-    if (
-        model_name
-        and ("ollama" in model_name.lower())
-        and "OLLAMA_CONTEXT_LENGTH" not in os.environ
-    ):
-        # Check if it's a reasoning model
-        reasoning_models = ["gpt-oss", "deepseek-r1", "qwq", "qwen"]
-        is_reasoning = any(rm in model_name.lower() for rm in reasoning_models)
-
-        if is_reasoning:
-            os.environ["OLLAMA_CONTEXT_LENGTH"] = "32768"
-            print("ℹ️  Auto-setting OLLAMA_CONTEXT_LENGTH=32768 for reasoning model")
-        else:
-            os.environ["OLLAMA_CONTEXT_LENGTH"] = "8192"
-            print("ℹ️  Auto-setting OLLAMA_CONTEXT_LENGTH=8192 for Ollama model")
 
     # Base container arguments
     is_interactive = is_interactive_command(patchpal_args)
@@ -599,6 +659,18 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
     for env_var in getattr(sandbox_args, "env", []) or []:
         container_args.extend(["-e", env_var])
 
+    # Record the host user in the audit log. The container runs as root with no
+    # USER set, so the log would otherwise say "unknown". A -e PATCHPAL_AUDIT_USER
+    # or an exported PATCHPAL_AUDIT_USER (forwarded below) takes precedence.
+    user_env = [e.split("=", 1)[0] for e in getattr(sandbox_args, "env", []) or []]
+    if "PATCHPAL_AUDIT_USER" not in user_env and not os.environ.get("PATCHPAL_AUDIT_USER"):
+        try:
+            host_user = getpass.getuser()
+        except Exception:
+            host_user = None
+        if host_user:
+            container_args.extend(["-e", f"PATCHPAL_AUDIT_USER={host_user}"])
+
     # Pass through environment variables.
     # WITHOUT --env-file: pass through matching vars from the full host environment.
     # WITH --env-file: isolate from the host, but still forward the vars that were
@@ -623,18 +695,22 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
             "HUGGINGFACE",
             "REPLICATE",
             "TOGETHER",
+            "HOSTED_VLLM",  # e.g., HOSTED_VLLM_API_BASE, HOSTED_VLLM_API_KEY
         ]
         for key, value in os.environ.items():
             if any(key.startswith(prefix + "_") for prefix in provider_prefixes):
                 container_args.extend(["-e", f"{key}={value}"])
 
-        # Pass through OLLAMA_* environment variables (including OLLAMA_CONTEXT_LENGTH)
+        # Pass through OLLAMA_* environment variables (e.g., OLLAMA_API_BASE)
         # This allows you to set OLLAMA_API_BASE on the host to point to Ollama:
         #
         # For LOCAL Ollama on host machine:
-        #   - Linux/WSL2 with mirrored networking: Use --host-network (container shares host network)
+        #   - Linux, WSL2, and Podman on Windows (with WSL mirrored networking):
+        #     use --host-network and don't set OLLAMA_API_BASE
         #   - macOS/Windows Docker Desktop: export OLLAMA_API_BASE=http://host.docker.internal:11434
-        #   - Podman: export OLLAMA_API_BASE=http://host.containers.internal:11434
+        #   - Podman with bridge networking: export OLLAMA_API_BASE=http://host.containers.internal:11434
+        #     (only works if Ollama listens on an address the container can reach;
+        #     not the case for Ollama on Windows with its default localhost-only setting)
         #
         # For REMOTE Ollama:
         #   export OLLAMA_API_BASE=http://192.168.1.100:11434
@@ -660,10 +736,29 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
     # Track mounted paths to avoid duplicates
     mounted_paths = set()
 
-    # Mount ~/.patchpal if it exists
-    patchpal_dir = os.path.expanduser("~/.patchpal")
+    # Mount ~/.patchpal if it exists.
+    # SECURITY: Mounted read-only, with only the sandbox's repository folder
+    # writable. The rest of ~/.patchpal holds things PatchPal runs or loads when
+    # a session starts on the host: custom tools (tools/*.py are imported), MCP
+    # servers (mcp-config.json commands are started), and skills. If the agent
+    # could write there, code it planted from inside the container would run in
+    # the user's next session outside it. A read-only parent also covers paths
+    # that don't exist yet (the agent can't create tools/ itself).
+    #
+    # The working directory inside the container is always /workspace, so
+    # PatchPal there keeps MEMORY.md, the audit log, history, and backups in
+    # /root/.patchpal/repos/workspace. Back that with the host folder PatchPal
+    # uses for this repository outside the sandbox (~/.patchpal/repos/<name of
+    # the current directory>), so each repository keeps its own memory and log
+    # in both modes. The "workspace" fallback covers starting from /, where the
+    # name is empty (which would otherwise make all of repos/ writable).
+    patchpal_dir = os.path.join(os.path.expanduser("~"), ".patchpal")
     if os.path.isdir(patchpal_dir):
-        container_args.extend(["-v", f"{patchpal_dir}:/root/.patchpal"])
+        repo_name = os.path.basename(os.path.abspath(os.getcwd())) or "workspace"
+        repo_dir = os.path.join(patchpal_dir, "repos", repo_name)
+        os.makedirs(repo_dir, exist_ok=True)
+        container_args.extend(["-v", f"{patchpal_dir}:/root/.patchpal:ro"])
+        container_args.extend(["-v", f"{repo_dir}:/root/.patchpal/repos/workspace"])
         mounted_paths.add(patchpal_dir)
 
     # Mount ~/.aws if it exists (read-only).
@@ -832,20 +927,22 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
         # line. If no --model was provided, fall back to the MODEL/PATCHPAL_MODEL env var
         # (launch-agent-sandbox pattern).
         #
-        # SECURITY: Drop CAP_NET_ADMIN / CAP_NET_RAW before handing control to the
-        # agent. The container runs as root (UID 0) and keeps the capability that
-        # was used to build the iptables firewall. Without dropping it, an agent
-        # that can execute shell commands could simply run `iptables -F OUTPUT`
-        # (or `iptables -P OUTPUT ACCEPT`) and dismantle the very network
-        # restrictions that --restrict-network is supposed to enforce.
+        # SECURITY: Drop capabilities before handing control to the agent. The
+        # container runs as root (UID 0) and holds the privileges used to build the
+        # iptables firewall: CAP_NET_ADMIN, plus on rootless Podman everything
+        # --privileged grants (including CAP_SYS_ADMIN). Without dropping them, an
+        # agent that can execute shell commands could run `iptables -F OUTPUT` to
+        # dismantle the firewall, or `mount -o remount,rw` to make read-only mounts
+        # (e.g., ~/.aws) writable.
         #
-        # We drop the capabilities from BOTH the inheritable and bounding sets via
-        # setpriv. For a root process this also clears them from the effective and
-        # permitted sets, and removing them from the bounding set means they cannot
-        # be re-raised afterwards. The firewall rules remain in force, but the
-        # agent process can no longer modify netfilter. (setpriv ships with
-        # util-linux and is present in the sandbox image; if it is somehow missing
-        # we fall back to a plain exec and warn loudly.)
+        # We drop those capabilities (see AGENT_DROPPED_CAPS) from the inheritable
+        # and bounding sets via setpriv. For a root process this also clears them
+        # from the effective and permitted sets, and removing them from the
+        # bounding set means they cannot be re-raised.
+        # The firewall rules remain in force, but the agent can no longer modify
+        # netfilter or mounts. (setpriv ships with util-linux and is present in the
+        # sandbox image; if it is somehow missing we fall back to a plain exec and
+        # warn loudly.)
         if model_arg:
             # --model is already present in the pass-through args
             model_display = model_arg
@@ -860,12 +957,12 @@ echo "=== Starting PatchPal ==="
 echo "Model: {model_display}"
 echo ""
 if command -v setpriv >/dev/null 2>&1; then
-    echo "Dropping CAP_NET_ADMIN/CAP_NET_RAW before starting agent (firewall now tamper-resistant)"
-    exec setpriv --inh-caps -net_admin,-net_raw --bounding-set -net_admin,-net_raw \\
+    echo "Dropping extra capabilities before starting agent (firewall and mounts now tamper-resistant)"
+    exec setpriv --inh-caps {AGENT_DROPPED_CAPS} --bounding-set {AGENT_DROPPED_CAPS} \\
         {run_cmd}
 else
-    echo "⚠️  WARNING: setpriv not found - cannot drop network capabilities."
-    echo "⚠️  The agent runs as root and could tamper with the iptables firewall."
+    echo "⚠️  WARNING: setpriv not found - cannot drop capabilities."
+    echo "⚠️  The agent runs as root and could tamper with the iptables firewall and mounts."
     exec {run_cmd}
 fi
 """)
@@ -919,6 +1016,9 @@ SCRIPT OPTIONS:
                         Use python:3.11-slim to get latest patchpal from PyPI (slower startup)
     --no-network        Disable network access (incompatible with cloud LLMs)
     --host-network      Use host network (for local Ollama/vLLM servers on localhost)
+    --network MODE      Container network mode passed to Docker/Podman (default: bridge),
+                        e.g. slirp4netns:allow_host_loopback=true (rootless Podman before 6;
+                        Podman 6 uses pasta, e.g. pasta:--map-host-loopback,ADDR, untested)
     --memory LIMIT      Memory limit (e.g., 2g, 4g) - optional, no limit by default
     --cpus NUM          CPU limit (e.g., 2, 4) - optional, no limit by default
     --env-file FILE     Load environment variables from .env file (single file)
@@ -962,7 +1062,8 @@ ENVIRONMENT VARIABLES:
       - All HUGGINGFACE_* variables (e.g., HUGGINGFACE_API_KEY)
       - All REPLICATE_* variables (e.g., REPLICATE_API_TOKEN)
       - All TOGETHER_* variables (e.g., TOGETHER_API_KEY)
-      - All OLLAMA_* variables (e.g., OLLAMA_CONTEXT_LENGTH - auto-set if not specified)
+      - All HOSTED_VLLM_* variables (e.g., HOSTED_VLLM_API_BASE)
+      - All OLLAMA_* variables (e.g., OLLAMA_API_BASE)
       - SSL_CERT_FILE and REQUESTS_CA_BUNDLE (auto-mounted if paths exist)
 
     WITH --env-file (isolated mode):
@@ -1007,10 +1108,12 @@ SECURITY:
       * Detects custom endpoints from *_BASE_URL environment variables
       * Detects AWS Bedrock from AWS_REGION (standard or GovCloud)
       * Detects Azure OpenAI from AZURE_OPENAI_RESOURCE
+      * Detects local servers from OLLAMA_API_BASE and HOSTED_VLLM_API_BASE
       * No need to manually specify --allow-url for detected providers
 
       FIREWALL RULES:
-      - Only allowed URLs are accessible (auto-detected + --allow-url)
+      - Only allowed URLs are accessible (auto-detected + --allow-url), each on its
+        own port (443 for https, 80 for http, or the port in the URL, e.g. :11434)
       - DNS resolution permitted (A/AAAA records only for hostname lookup)
       - DNS exfiltration prevention: TXT, NULL, SRV records BLOCKED
       - Large DNS queries (>150 bytes) BLOCKED (prevents subdomain encoding)
@@ -1056,8 +1159,10 @@ NOTES:
     - Files in /workspace persist on host, other files are lost on exit
     - Container ~ = /root (not your host home directory)
     - Use --no-network for maximum isolation with local models only
-    - For Ollama on Windows with WSL: Enable mirrored networking in .wslconfig
-      (Add networkingMode=mirrored under [wsl2] to use localhost)
+    - For Ollama on Windows with WSL or Podman: Enable mirrored networking in .wslconfig
+      (Add networkingMode=mirrored under [wsl2] to use localhost with --host-network)
+    - For local Ollama setups by platform, see the "Local Models (Ollama)" section:
+      https://amaiya.github.io/patchpal/usage/sandbox/#local-models-ollama
 
 CORPORATE NETWORKS (Linux/WSL):
     If you get SSL certificate errors behind a corporate proxy/firewall:
@@ -1113,14 +1218,44 @@ EXAMPLES:
     # Test network restrictions (verify auto-detection and firewall)
     patchpal-sandbox --restrict-network --env-file .env --test-restrictions
 
-    # Ollama: Linux/WSL requires host network to reach Ollama on localhost
+    # Network Restrictions: Ollama on Windows, patchpal-sandbox in WSL with rootless Podman
+    # (auto-detected from OLLAMA_API_BASE). Ollama stays on localhost: allow_host_loopback
+    # lets the container reach WSL's localhost at 10.0.2.2, which WSL mirrored networking
+    # shares with Windows. Only use allow_host_loopback with --restrict-network, which
+    # limits the container to Ollama's port.
+    # Tested with Podman 3.4.4 and WSL mirrored networking. Needs slirp4netns installed on
+    # Podman 5; slirp4netns is removed in Podman 6, which uses pasta instead. pasta's
+    # --map-host-loopback option is the likely equivalent (untested). Check: podman --version
+    export OLLAMA_API_BASE=http://10.0.2.2:11434
+    patchpal-sandbox --network slirp4netns:allow_host_loopback=true --restrict-network -- --model ollama_chat/gemma4:e4b
+
+    # Network Restrictions: other setups need Ollama reachable over the network.
+    # Can't be combined with --host-network. Ollama must listen on an address the
+    # container can reach, e.g. all interfaces (OLLAMA_HOST=0.0.0.0). WARNING: Ollama
+    # has no authentication, so this lets anyone who can reach your machine use it;
+    # restrict port 11434 with a firewall. Untested.
+    # Podman: http://host.containers.internal:11434
+    # Docker Desktop: http://host.docker.internal:11434
+    export OLLAMA_API_BASE=http://host.containers.internal:11434
+    patchpal-sandbox --restrict-network -- --model ollama_chat/gemma4:e4b
+
+    # Ollama on the same computer, without network restrictions: use host network to
+    # reach Ollama on localhost (don't set OLLAMA_API_BASE). Tested with Ollama on
+    # Windows, both with patchpal-sandbox in WSL and with Podman on Windows, using WSL
+    # mirrored networking (networkingMode=mirrored under [wsl2] in .wslconfig).
+    # Expected to work on Linux; not on macOS, where containers run in a VM.
     patchpal-sandbox --host-network -- --model ollama_chat/qwen3:8b # interactive
     patchpal-sandbox --host-network -- autopilot --model ollama_chat/qwen3:8b # autopilot
 
-    # Ollama: Windows/macOS requires setting OLLAMA_API_BASE
-    # Docker: export OLLAMA_API_BASE=http://host.docker.internal:11434
-    # PodMan: export OLLAMA_API_BASE=http://host.containers.internal:11434
-    patchpal-sandbox --host-network -- --model ollama_chat/qwen3:8b
+    # Ollama with Docker Desktop (Windows/macOS): bridge networking, no --host-network.
+    # host.docker.internal is a Docker Desktop feature, not available by default with
+    # Docker on Linux. Untested.
+    export OLLAMA_API_BASE=http://host.docker.internal:11434
+    patchpal-sandbox -- --model ollama_chat/qwen3:8b
+
+    # Windows Command Prompt sets variables with `set` instead of `export`:
+    #   set OLLAMA_API_BASE=http://host.docker.internal:11434
+    # PowerShell: $env:OLLAMA_API_BASE = "http://host.docker.internal:11434"
 
     # Debugging: Drop into shell inside container
     patchpal-sandbox --env-file .env --shell
@@ -1232,6 +1367,35 @@ def main():
 
     if sandbox_args.allow_url and not sandbox_args.restrict_network:
         print("⚠️  Warning: --allow-url has no effect without --restrict-network", file=sys.stderr)
+
+    # With --host-network the container shares the host's network stack, so the
+    # firewall rules from --restrict-network would apply to the host itself
+    if sandbox_args.restrict_network and sandbox_args.host_network:
+        print(
+            "❌ Error: --restrict-network can't be combined with --host-network "
+            "(the firewall would apply to the host's network).",
+            file=sys.stderr,
+        )
+        print(
+            "    For Ollama on Windows with patchpal-sandbox in WSL (rootless Podman, WSL\n"
+            "    mirrored networking), let the container reach localhost instead (Ollama\n"
+            "    stays on localhost):\n"
+            "\n"
+            "    export OLLAMA_API_BASE=http://10.0.2.2:11434\n"
+            "    patchpal-sandbox --network slirp4netns:allow_host_loopback=true "
+            "--restrict-network -- --model ollama_chat/gemma4:e4b\n"
+            "\n"
+            "    (Tested with Podman 3.4.4. Needs slirp4netns installed on Podman 5;\n"
+            "    slirp4netns is removed in Podman 6, which uses pasta instead. pasta's\n"
+            "    --map-host-loopback option is the likely equivalent, but is untested.)\n"
+            "\n"
+            "    For other setups, Ollama must be reachable over the network, e.g. with\n"
+            "    OLLAMA_HOST=0.0.0.0. WARNING: Ollama has no authentication, so this lets\n"
+            "    anyone who can reach your machine use it. Restrict port 11434 with a\n"
+            "    firewall, or use --host-network without --restrict-network instead.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     # Handle network flags
     if sandbox_args.no_network:

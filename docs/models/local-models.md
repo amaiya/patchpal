@@ -1,19 +1,31 @@
-# Using Local Models (vLLM & Ollama)
+---
+description: "Run PatchPal with local LLMs via vLLM, Ollama, llama.cpp, or any OpenAI-compatible API. Covers tool calling, small context windows (TinyAgent), and ReAct mode."
+---
+
+# Using Local Models
 
 Run models locally on your machine without needing API keys or internet access.
 
-**⚠️ IMPORTANT: For local models, we recommend vLLM.**
+## Choosing an Inference Engine
 
-vLLM provides:
-- ✅ Robust multi-turn tool calling
-- ✅ 3-10x faster inference than Ollama
-- ✅ Production-ready reliability
+PatchPal works with any engine that supports tool calling. Which one fits best depends mostly on your hardware:
+
+| Your setup | Suggested engine | How to connect |
+|------------|------------------|----------------|
+| Server/datacenter GPUs, or a shared server for several users | [vLLM](#vllm) (or SGLang) | `hosted_vllm/` prefix |
+| A single consumer NVIDIA GPU (8–24 GB) running larger MoE models | [PolyStrata](#openai-compatible-endpoints) (keeps part of the model in system RAM) | `openai/` prefix |
+| Apple Silicon, or the simplest setup | [Ollama](#ollama) or llama.cpp | `ollama_chat/` or `openai/` prefix |
+| Anything else with an OpenAI-compatible API (LM Studio, internal proxies, etc.) | — | [`openai/` prefix](#openai-compatible-endpoints) |
+
+Whichever engine you use, run a recent version. Many tool-calling problems with local models come from bugs in older engine versions (chat templates and tool-call parsing), not from the model.
 
 **For models without native function calling support**, PatchPal includes a [ReAct agent mode](#react-mode-for-models-without-function-calling) that uses text-based tool invocation instead of native function calling APIs.
 
-## vLLM (Recommended for Local Models)
+**For small context windows** (64K or less, common with local servers), PatchPal uses [TinyAgent](#small-context-windows-tinyagent) once you set `PATCHPAL_CONTEXT_LIMIT` to your window size.
 
-vLLM is significantly faster than Ollama due to optimized inference with continuous batching and PagedAttention.
+## vLLM
+
+vLLM is a high-throughput inference server (continuous batching, PagedAttention) with robust multi-turn tool calling. It's a good fit for GPU servers and for serving several users at once.
 
 **Important:** vLLM >= 0.10.2 is required for proper tool calling support.
 
@@ -70,7 +82,7 @@ export HOSTED_VLLM_API_KEY=token-abc123
 patchpal --model hosted_vllm/openai/gpt-oss-120b
 ```
 
-**Recommended models for vLLM:**
+**Example models for vLLM:**
 - `openai/gpt-oss-120b` - OpenAI's open-source model (use parser: `openai`)
 - `openai/gpt-oss-20b` - Smaller variant, good for lower-resource setups (use parser: `openai`)
 
@@ -83,6 +95,7 @@ The gpt-oss models (20B and 120B) are reasoning models that use chain-of-thought
 1. **Use the OpenAI tool call parser** - Required for proper function calling
 2. **Use Unsloth template** (if using llama.cpp) - Contains fixes for proper reasoning handling
 3. **Reasoning content is automatic** - PatchPal captures `reasoning_content` from responses and passes it back in subsequent turns (enabled by default, disable with `PATCHPAL_CAPTURE_REASONING=false` if needed)
+4. **Viewing reasoning (optional)** - Set `PATCHPAL_SHOW_REASONING=true` to print the reasoning live, in dim text, as it streams
 
 **Example with vLLM:**
 ```bash
@@ -139,6 +152,43 @@ patchpal --model openai/gpt-oss-20b
 **Tool Call Parser Reference:**
 Different models require different parsers. Common parsers include: `qwen3_xml`, `openai`, `deepseek_v3`, `llama3_json`, `mistral`, `hermes`, `pythonic`, `xlam`. See [vLLM Tool Calling docs](https://docs.vllm.ai/en/latest/features/tool_calling/) for the complete list.
 
+## OpenAI-Compatible Endpoints
+
+Any server that exposes an OpenAI-compatible REST API (e.g., vLLM, llama.cpp, LM Studio, PolyStrata, or an internal proxy) can be used with the `openai/` prefix. Point `OPENAI_API_BASE` at the server and use the model name it serves:
+
+```bash
+export OPENAI_API_BASE=https://your-server.example.com/v1   # include the /v1 suffix
+export OPENAI_API_KEY=your_api_key_here                     # any non-empty value if the server doesn't check keys
+patchpal --model openai/<served-model-name>
+```
+
+For example, with a local vLLM server:
+
+```bash
+export OPENAI_API_BASE=http://localhost:8000/v1
+export OPENAI_API_KEY=token-abc123
+patchpal --model openai/openai/gpt-oss-120b   # "openai/" prefix + the model name vLLM serves
+```
+
+Or with a local PolyStrata server:
+
+```bash
+export OPENAI_API_BASE=http://127.0.0.1:8080/v1
+export OPENAI_API_KEY=dummy                 # placeholder; any non-empty value
+export PATCHPAL_CONTEXT_LIMIT=32768         # match the server's context window (64K or less enables TinyAgent)
+patchpal --model openai/inkling-2-mini
+
+# Or as a one-off command (variables apply only to this run):
+OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=dummy PATCHPAL_CONTEXT_LIMIT=32768 patchpal --model openai/inkling-2-mini
+```
+
+**Notes:**
+
+- **`openai/` vs `hosted_vllm/`:** Both work with vLLM. `hosted_vllm/` uses `HOSTED_VLLM_API_BASE` (no `/v1` suffix, as in the examples above); `openai/` uses `OPENAI_API_BASE` (with `/v1`) and works with any OpenAI-compatible server.
+- **Unsupported parameters are dropped:** When `OPENAI_API_BASE` is set, PatchPal tells LiteLLM to drop request parameters the server doesn't support.
+- **Tool calling must be enabled on the server:** e.g., vLLM needs `--tool-call-parser` and `--enable-auto-tool-choice`. If the server doesn't support function calling, use [ReAct mode](#react-mode-for-models-without-function-calling).
+- **Set the context limit:** PatchPal detects context limits from the model name, so set `PATCHPAL_CONTEXT_LIMIT` to the window the server provides (this also enables [TinyAgent](#small-context-windows-tinyagent) at 64K or less).
+
 ## Ollama
 
 Ollama v0.14+ supports tool calling for agentic workflows. However, proper configuration is **critical** for reliable operation.
@@ -154,12 +204,17 @@ For better performance with local models (both Ollama and vLLM), especially smal
 
 ```bash
 # Reduce tool confusion by limiting to 5 essential tools
+# (only needed above 64K; TinyAgent uses these tools by default)
 export PATCHPAL_MINIMAL_TOOLS=true
+
+# Match your served context window (enables TinyAgent; see "Small Context Windows" below)
+export PATCHPAL_CONTEXT_LIMIT=32768
 
 # Disable web tools for offline/faster operation
 export PATCHPAL_ENABLE_WEB=false
 
-# Disable streaming (fixes Ollama tool call bug - see openclaw/openclaw#5769)
+# Optional: disable streaming if Ollama tool calls are unreliable
+# (may no longer be needed - see note below)
 export PATCHPAL_STREAM_OUTPUT=false
 
 # Use with Ollama
@@ -168,7 +223,16 @@ patchpal --model ollama_chat/glm-4.7-flash:q4_K_M
 
 **Benefits:**
 - **Fewer tools** - Reduces tool confusion with smaller models
-- **Fixes tool calls** - Ollama's streaming drops tool calls; disabling fixes this
+- **Tool call workaround** - Disabling streaming was a workaround for Ollama tool calls being dropped or merged when streamed ([openclaw/openclaw#5769](https://github.com/openclaw/openclaw/issues/5769)). PatchPal now handles Ollama's streamed parallel tool calls correctly, so this may no longer be needed; try it if tool calls still fail
+
+!!! tip "Invalid tool arguments"
+    Smaller models sometimes send malformed tool arguments (e.g., two JSON
+    objects in one call: `{"path": "a.md"}{"path": "b.md"}`). PatchPal doesn't
+    run the call. It shows `✗ <tool>: Invalid arguments` with the first 200
+    characters of the raw arguments, and tells the model how to fix the call
+    (e.g., `read_file` reads one file per call, so make a separate call for
+    each). It also repairs the stored call to valid JSON (the first JSON object,
+    or `{}`).
 
 **Setup Instructions:**
 
@@ -221,12 +285,13 @@ docker exec -it ollama ollama run glm-4.7-flash:q4_K_M
 >>> /show parameters
 ```
 
-**Recommended Models for Tool Calling:**
+**Example Models for Tool Calling:**
 
 - `gpt-oss:120b` - OpenAI's open-source model
 - `glm-4.7-flash:q4_K_M` - Z.ai's GLM model, excellent tool calling
 - `qwen3.5` - Qwen3.5 model with good agentic capabilities
 - `qwen3-coder-next` - Specialized for coding tasks
+- `gemma4:e4b` - Google's Gemma 4 (~7.5B, 6.6 GB at Q4), runs on small GPUs; works well with TinyAgent at 16K (needs a recent `litellm`; older versions like 1.82.6 drop tool calls sent to Ollama, so the model repeats the same call in a loop)
 
 ### Configuring Ollama for Reasoning Models (Qwen3.5, DeepSeek-R1, etc.)
 
@@ -234,7 +299,7 @@ Reasoning models like **Qwen3.5:4b** generate internal "Chain of Thought" (CoT) 
 
 **Critical Requirement: Increase Context Window Size**
 
-To use reasoning models with PatchPal, you **must increase `num_ctx` to at least 32768**. Ollama already defaults to unlimited output generation (`num_predict=-1`), so the context window is the primary constraint.
+To use reasoning models with PatchPal, **increase `num_ctx` to 32768** (recommended). On resource-constrained machines, 16384 can work with [TinyAgent](#small-context-windows-tinyagent), but long reasoning outputs leave less room for work. Ollama already defaults to unlimited output generation (`num_predict=-1`), so the context window is the primary constraint.
 
 **Setting up with OLLAMA_CONTEXT_LENGTH (Simplest Method):**
 
@@ -248,11 +313,11 @@ export OLLAMA_CONTEXT_LENGTH=32768
 ollama serve
 
 # In another terminal, configure PatchPal to match and run
-export PATCHPAL_CONTEXT_LIMIT=32000
+export PATCHPAL_CONTEXT_LIMIT=32768
 patchpal --model ollama_chat/qwen3.5:4b
 ```
 
-**Important:** You must also set `PATCHPAL_CONTEXT_LIMIT` to match your Ollama context window. This tells PatchPal how much context is actually available, preventing premature context compaction. Set it slightly below `OLLAMA_CONTEXT_LENGTH` (e.g., 32000 for a 32768 window) to leave headroom.
+**Important:** You must also set `PATCHPAL_CONTEXT_LIMIT` to match your Ollama context window. This tells PatchPal how much context is actually available, so compaction triggers at the right point. Use the same value as `OLLAMA_CONTEXT_LENGTH` (PatchPal already reserves space for the response). This also enables [TinyAgent](#small-context-windows-tinyagent).
 
 **Alternative: Custom Modelfile (For Fine-Tuned Control):**
 
@@ -289,8 +354,17 @@ This creates a new model variant called `qwen-agent` with your custom configurat
 
 ```bash
 # Set PatchPal's context limit to match
-export PATCHPAL_CONTEXT_LIMIT=32000
+export PATCHPAL_CONTEXT_LIMIT=32768
 patchpal --model ollama_chat/qwen-agent
+```
+
+**Viewing the Reasoning (Optional):**
+
+PatchPal doesn't print reasoning by default; the spinner just shows "Generating..." with a token count. To watch it live in dim text, as the Ollama CLI does:
+
+```bash
+export PATCHPAL_SHOW_REASONING=true
+patchpal --model ollama_chat/qwen3.5:4b
 ```
 
 **Common Issues Without Proper Configuration:**
@@ -334,10 +408,7 @@ This configuration applies to any model with internal CoT reasoning:
 
 **Performance Note:**
 
-While Ollama now works with proper configuration, vLLM is still recommended for production use due to:
-- 3-10x faster inference
-- More robust tool calling implementation
-- Better memory management
+Ollama is the simplest way to get started, especially on Apple Silicon. For serving several users or running on GPU servers, vLLM usually gives higher throughput. See [Choosing an Inference Engine](#choosing-an-inference-engine).
 
 **Examples:**
 
@@ -348,9 +419,33 @@ patchpal --model ollama_chat/qwen3:32b
 patchpal --model ollama_chat/gpt-oss:120b
 patchpal --model ollama_chat/glm-4.7-flash:q4_K_M
 
-# vLLM (recommended for production)
+# vLLM
 patchpal --model hosted_vllm/openai/gpt-oss-120b
 ```
+
+## Small Context Windows (TinyAgent)
+
+Local models are often served with small context windows (e.g., `OLLAMA_CONTEXT_LENGTH=32768`). When `PATCHPAL_CONTEXT_LIMIT` is 64K or less, PatchPal automatically uses **TinyAgent**, which:
+
+- Uses minimal tools by default
+- Caps each tool output to about 15% of the window and prompts the model to read selectively
+- Compacts into a short handoff note when the context fills up
+
+PatchPal can't detect your server's window size, so set `PATCHPAL_CONTEXT_LIMIT` to match it:
+
+```bash
+# Typical: OLLAMA_CONTEXT_LENGTH=32768
+export PATCHPAL_CONTEXT_LIMIT=32768
+
+# Resource-constrained machines (e.g., gemma4:e4b or qwen3.5:4b with OLLAMA_CONTEXT_LENGTH=16384)
+export PATCHPAL_CONTEXT_LIMIT=16384
+
+patchpal --model ollama_chat/gemma4:e4b   # Shows "🔧 Tiny agent (context window 16,384 ≤ 65,536): ..."
+```
+
+Reasoning models like Qwen3.5 produce long outputs, so use 32768 if your machine can handle it.
+
+`PATCHPAL_TINY_MODE=true` forces it on. TinyAgent doesn't apply in [ReAct mode](#react-mode-for-models-without-function-calling), which keeps its own compaction. See [Small Context Windows](../context-management.md#small-context-windows-tinyagent) for details.
 
 ## ReAct Mode for Models Without Function Calling
 

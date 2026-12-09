@@ -6,18 +6,99 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-
-## 0.27.0 (TBD)
+## 1.0.4 (TBD)
 
 ### new:
-- Added `PATCHPAL_AUDIT_LOG_FULL` (`config.AUDIT_LOG_FULL`, default `false`) to disable truncation of prompts and responses in the audit log (and lift the secondary length cap on logged tool parameters), for research/analysis use cases. Note that tool parameters are still summarized at their call sites, so this does not capture complete tool arguments.
-- Added an optional `operation_num` argument to the `log_action_blocked`/`log_action_approved`/`log_action_result` audit functions so an action's events can be joined with its `TOOL_EXECUTION` entry.
+- `verify_audit_log()` checks audit log hash chains, including rotated files.
+- `PATCHPAL_AUDIT_USER` sets the user name in the audit log.
+
+### changed:
+- Audit log sessions now end with `SESSION_END`, so entries removed from the end are detected.
+- `run_shell` commands are no longer cut to 50 characters in the audit log.
+- `sleep` and `pgrep` are now approved by default in `run_shell` (commands chained after them are still checked).
+
+### fixed:
+- Fixed the audit log user being `unknown` in `patchpal-sandbox`.
+- Fixed the agent being able to remount read-only mounts (e.g., `~/.aws`) as writable in `patchpal-sandbox --restrict-network` on rootless Podman.
+- Fixed the agent being able to overwrite the audit log with `write_file`/`edit_file`, or with shell commands that name `audit.log`.
+- Fixed the agent being able to plant custom tools, skills, or MCP config that run in later sessions (`~/.patchpal` is now read-only in `patchpal-sandbox`, and the file tools refuse these paths).
+- Fixed `patchpal-sandbox` sessions for different repos sharing one memory and audit log folder. Each repo now uses `~/.patchpal/repos/<repo-name>/`, as it does outside the sandbox.
+- Fixed `run_shell` auto-approving read-only commands on credential files, such as `cat .env` or `cat ~/.aws/credentials`.
+
+
+## 1.0.3 (2026-12-02)
+
+### new:
+- N/A
+
+### changed:
+- Simplified default system prompt
+- `tr` and `cut` are now approved by default in `run_shell` (a redirect to a file still asks).
+- PatchPal no longer creates a template `MEMORY.md` in `~/.patchpal/repos/<repo-name>/` for every folder it runs in; the file is created the first time the agent writes to it.
+- Project memory falls back to `AGENTS.md`, then `CLAUDE.md`, in the repository root when `MEMORY.md` has no content, so instructions written for other coding agents are picked up automatically.
+
+### fixed:
+- Fixed `get_repo_map` including gitignored files (e.g., `build/` copies of source). Root-anchored `.gitignore` patterns like `/site` are now also respected by `find`.
+- Fixed Ctrl-C during a later tool call in a batch leaving the remaining calls without results, which made Bedrock/Anthropic reject every later request ("Expected toolResult blocks").
+- Fixed a `MEMORY.md` without a `---` line (e.g., a hand-written file) being ignored as empty. Any text beyond the template is now loaded, including short notes of 10 characters or less.
+
+
+
+## 1.0.2 (2026-12-01)
+
+### new:
+- N/A
+
+### changed:
+- `echo` and `printf` are now approved by default in `run_shell` (a redirect to a file or a `$(...)` still asks).
+
+### fixed:
+- Fixed `run_shell` running chained commands without permission when the line started with an auto-approved command (e.g., `python -m pytest ...; git commit ...`): every command in a chain, pipeline, or `sh -c`/`eval` wrapper must now be approved.
+- Fixed `run_shell` auto-approving commands with side effects: redirects to a file (e.g., `ls > ~/.bashrc`), `awk` programs that can run commands or write files (`system()`, `getline`, `print >`), and `find -delete`/`-fprint` now always ask, and every command run by `find -exec` is checked, not just the first.
+- Fixed `run_shell` checking `VAR=value` and `time` instead of the command after them: "don't ask again" for `A=1 pytest` let `A=1 rm build` run, and `time rm build` ran without asking. Commands that set a variable this way now always ask.
+- Fixed reasoning from models like gpt-oss, Qwen3, and LFM being dropped when streaming (the default): only content and tool calls were kept, so `PATCHPAL_CAPTURE_REASONING` had no effect and reasoning was never passed back on later turns. Streamed reasoning (`reasoning_content`, `reasoning`, or `reasoning_text`) is now kept under the provider's field name.
+- Allow showing reasoning steps.  `PATCHPAL_SHOW_REASONING` (`config.SHOW_REASONING`, default `false`) to print reasoning (thinking) text live, in dim text, as it streams from reasoning models (e.g., gpt-oss, Qwen3, LFM via Ollama, vLLM, or llama.cpp). Requires streaming (the default). Display only; passing reasoning back to the model is still controlled by `PATCHPAL_CAPTURE_REASONING`.
+- Fixed `run_shell` approval treating heredoc lines, shell keywords (`if`, `then`, `do`), and `#` comments as commands, which cluttered prompts and could hide commands from approval.
+
+
+
+## 1.0.1 (2026-11-30)
+
+### new:
+- N/A
 
 ### changed:
 - N/A
 
 ### fixed:
+- Fixed images read by tools (e.g., `read_file` on a PNG) never reaching OpenAI-compatible models (`openai/` prefix, e.g., PolyStrata, llama.cpp, LM Studio): pending images were cleared before the next LLM call instead of being injected as a user message.
+
+
+
+## 1.0.0 (2026-11-22)
+
+### new:
+- Added `TinyAgent` for small context windows (≤64K): handoff compaction, minimal tools, and selective reading, with a per-turn compaction limit (`PATCHPAL_MAX_HANDOFFS_PER_TURN`) to stop runaway loops. See [Small Context Windows](https://amaiya.github.io/patchpal/context-management/#small-context-windows-tinyagent).
+- Added `PATCHPAL_AUDIT_LOG_FULL` (`config.AUDIT_LOG_FULL`, default `false`) to disable truncation of prompts and responses in the audit log (and lift the secondary length cap on logged tool parameters), for research/analysis use cases. Note that tool parameters are still summarized at their call sites, so this does not capture complete tool arguments.
+- Added an optional `operation_num` argument to the `log_action_blocked`/`log_action_approved`/`log_action_result` audit functions so an action's events can be joined with its `TOOL_EXECUTION` entry.
+- `patchpal-sandbox --restrict-network` can now be used with local Ollama and vLLM servers: `OLLAMA_API_BASE` and `HOSTED_VLLM_API_BASE` are auto-detected and passed into the container, and each allowed URL is opened on its own port (e.g., `http://host.containers.internal:11434`). The server must be reachable from the container; see [Local Models (Ollama)](https://amaiya.github.io/patchpal/usage/sandbox/#local-models-ollama).
+
+### changed:
+- Better small context window support: tool schemas count toward context usage, smaller output reserve, and `max_tokens` fits the window.
+- Unpinned LiteLLM (was `<=1.82.6`, pinned after the compromised 1.82.7/1.82.8 releases, which have since been removed from PyPI). Ollama models whose chat format pairs tool results with calls (e.g., `gemma4`) need a recent LiteLLM: 1.82.6 dropped assistant `tool_calls` when sending history to Ollama, so these models never saw tool output and repeated the same call in a loop. Other providers work with 1.82.6.
+- `patchpal-sandbox` no longer sets `OLLAMA_CONTEXT_LENGTH` automatically (8192, or 32768 for some models). Ollama runs outside the container, so the setting had no effect on the server's context window, and its message suggested otherwise. Set `PATCHPAL_CONTEXT_LIMIT` to the window your server uses.
+- `patchpal-sandbox` now refuses `--restrict-network` together with `--host-network`, since the firewall would apply to the host's network. The error shows how to use a local server with bridge networking instead.
+- `--allow-url` entries with `http://` are now allowed on port 80 (previously every allowed URL was opened on port 443 only).
+
+### fixed:
 - Browser tools now apply `nest_asyncio` lazily (on first browser use) instead of at import time, preventing intermittent "Unhandled exception in event loop" errors in the interactive CLI.
+- Fixed output reserve not being recomputed when the context limit is updated after detecting the underlying model of a Bedrock application inference profile (e.g., a 1M-token model kept the 20,480 reserve computed from the 128K default). Detected limits also no longer override `PATCHPAL_CONTEXT_LIMIT`.
+- Compaction no longer summarizes away the `MEMORY.md` project memory message (which is only loaded once per session).
+- Cancelling a tool call (Ctrl-C or "No" at a permission prompt) now skips the remaining tool calls in the same batch, instead of prompting again for each one.
+- A tool call with malformed JSON arguments no longer breaks the session with Ollama models (every later request failed with `JSONDecodeError: Extra data`).
+- Parallel tool calls from Ollama models are no longer merged into one invalid call when streaming (e.g., several `read_file` calls failing with "Invalid arguments").
+- `/clear` now reloads `MEMORY.md` instead of dropping project memory for the rest of the session.
+- `patchpal-sandbox --restrict-network` now skips allowed URLs whose hostnames contain characters other than letters, digits, dots and hyphens, instead of inserting them into the firewall script.
 
 
 ## 0.26.0 (2026-11-03)

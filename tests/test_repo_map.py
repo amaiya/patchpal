@@ -137,6 +137,45 @@ def test_get_repo_map_stats():
     assert stats["cached_files"] == 0
 
 
+def test_get_repo_map_respects_gitignore(tmp_path, monkeypatch):
+    """Gitignored files (e.g., build/ copies of source) are excluded from the map."""
+    import patchpal.tools.common as common
+    import patchpal.tools.repo_map as repo_map
+
+    (tmp_path / ".gitignore").write_text("build/\n*.gen.py\n/site\n")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "real.py").write_text("def real_func():\n    pass\n")
+    (tmp_path / "pkg" / "skip.gen.py").write_text("def generated_func():\n    pass\n")
+    (tmp_path / "build" / "lib" / "pkg").mkdir(parents=True)
+    (tmp_path / "build" / "lib" / "pkg" / "real.py").write_text("def real_func():\n    pass\n")
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "bundle.js").write_text("function siteFunc() {}\n")
+    # "/site" is root-anchored, so a nested site/ dir must still be included
+    (tmp_path / "pkg" / "site").mkdir()
+    (tmp_path / "pkg" / "site" / "nested.py").write_text("def nested_func():\n    pass\n")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(common, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(repo_map, "REPO_ROOT", tmp_path)
+    # Call through the patched modules: other tests purge patchpal.* from sys.modules,
+    # so the functions imported at the top of this file may belong to stale modules.
+    code_globals = repo_map.code_structure.__globals__
+    monkeypatch.setitem(code_globals, "_check_path", common._check_path)
+    repo_map.clear_repo_map_cache()
+    try:
+        result = repo_map.get_repo_map(max_files=50)
+    finally:
+        repo_map.clear_repo_map_cache()
+
+    # Paths print with "\" on Windows; normalize so the checks work on every OS
+    result = result.replace("\\", "/")
+    assert "pkg/real.py" in result
+    assert "pkg/site/nested.py" in result
+    assert "build/" not in result
+    assert "skip.gen.py" not in result
+    assert "bundle.js" not in result
+
+
 def test_get_repo_map_focus_files():
     """Test repository map with focus files."""
     # Get a basic map first to find some files

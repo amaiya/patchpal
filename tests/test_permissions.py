@@ -13,166 +13,73 @@ def mock_repo(tmp_path):
     return repo_dir
 
 
+def _patterns(cmd):
+    from patchpal.tools.shell_tools import parse_shell_command
+
+    return [part.pattern for part in parse_shell_command(cmd)]
+
+
 def test_shell_command_pattern_simple():
     """Test simple shell command pattern extraction."""
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # Simple command
-    cmd, wd = _extract_shell_command_info("pytest tests/")
-    assert cmd == "pytest"
-    assert wd is None
-
-    # Command with flags
-    cmd, wd = _extract_shell_command_info("python -m pytest tests/")
-    assert cmd == "python"
-    assert wd is None
+    assert _patterns("pytest tests/") == ["pytest"]
+    assert _patterns("python -m pytest tests/") == ["python"]
 
 
 def test_shell_command_pattern_with_cd():
-    """Test shell command pattern extraction with cd."""
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # cd && command
-    cmd, wd = _extract_shell_command_info("cd /tmp && python test.py")
-    assert cmd == "python"
-    assert wd == "/tmp"
-
-    # cd && command with relative path
-    cmd, wd = _extract_shell_command_info("cd src && python app.py")
-    assert cmd == "python"
-    assert wd == "src"
-
-    # Multiple commands after cd
-    cmd, wd = _extract_shell_command_info("cd /tmp && python setup.py && pytest")
-    assert cmd == "python"  # First non-cd command
-    assert wd == "/tmp"
+    """cd sets the directory of the commands after it ("command@directory")."""
+    assert _patterns("cd /tmp && python test.py") == ["python@/tmp"]
+    assert _patterns("cd src && python app.py") == ["python@src"]
+    # Every command after cd is a part, not just the first
+    assert _patterns("cd /tmp && python setup.py && pytest") == ["python@/tmp", "pytest@/tmp"]
 
 
 def test_shell_command_pattern_newline_separated():
     """Regression test: newline-separated commands must not bypass permission checks.
 
-    Bug: _extract_shell_command_info() only split on &&, ||, and ; - not newlines.
     A command like "cd /tmp\npython evil.py" (cd and the real command on separate
-    lines, with no shell operator joining them) was tokenized as a single blob and
-    misidentified as just "cd", which is on the harmless auto-grant list. This let
-    an arbitrary second-line command execute without ever triggering a permission
-    prompt. See conversation history for full root-cause analysis.
+    lines) was once tokenized as a single blob and identified as just "cd", which is
+    auto-granted, so the second line ran without a permission prompt.
     """
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # Basic two-line case: cd on line 1, real command on line 2
-    cmd, wd = _extract_shell_command_info("cd /tmp\npython evil.py")
-    assert cmd == "python"  # Must NOT be "cd"
-    assert wd == "/tmp"
-
-    # Multi-line with || fallback on line 1 (the exact bypass pattern reported)
-    cmd, wd = _extract_shell_command_info(
-        'cd /repo/a 2>/dev/null || cd /repo/b\npython3 -c "print(1)"'
-    )
-    assert cmd == "python3"  # Must NOT be "cd"
-
-    # Newline-separated dangerous command must also be detected (not swallowed as "cd")
-    cmd, wd = _extract_shell_command_info("cd /tmp\nrm -rf /")
-    assert cmd == "rm"  # Must NOT be "cd" - "rm" must surface so DANGEROUS_PATTERNS can catch it
+    assert _patterns("cd /tmp\npython evil.py") == ["python@/tmp"]
+    assert _patterns('cd /repo/a 2>/dev/null || cd /repo/b\npython3 -c "print(1)"') == [
+        "python3@/repo/b"
+    ]
+    assert _patterns("cd /tmp\nrm -rf /") == ["rm@/tmp"]
 
 
 def test_shell_command_pattern_with_pipes():
-    """Test shell command pattern extraction with pipes."""
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # Command with pipe
-    cmd, wd = _extract_shell_command_info("ls -la | grep test")
-    assert cmd == "ls"
-    assert wd is None
-
-    # cd && command | pipe
-    cmd, wd = _extract_shell_command_info("cd /tmp && ls -la | grep test")
-    assert cmd == "ls"
-    assert wd == "/tmp"
+    """Every command in a pipeline is a part."""
+    assert _patterns("ls -la | grep test") == ["ls", "grep"]
+    assert _patterns("cd /tmp && ls -la | grep test") == ["ls@/tmp", "grep@/tmp"]
 
 
 def test_shell_command_pattern_cd_only():
-    """Test shell command pattern extraction for cd-only command."""
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # Just cd
-    cmd, wd = _extract_shell_command_info("cd /tmp")
-    assert cmd == "cd"
-    assert wd == "/tmp"
+    """A lone cd is the command itself (as before, its pattern includes the directory)."""
+    assert _patterns("cd /tmp") == ["cd@/tmp"]
+    assert _patterns("cd") == ["cd"]
 
 
 def test_shell_command_pattern_or_operator():
-    """Test shell command pattern extraction with || operator."""
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # Command with ||
-    cmd, wd = _extract_shell_command_info("python test.py || echo failed")
-    assert cmd == "python"
-    assert wd is None
+    assert _patterns("python test.py || echo failed") == ["python", "echo"]
 
 
 def test_shell_command_pattern_powershell():
-    """Test PowerShell command pattern extraction."""
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # powershell -Command "cmdlet"
-    cmd, wd = _extract_shell_command_info('powershell -Command "Get-ChildItem"')
-    assert cmd == "get-childitem"  # Should extract the cmdlet, not "powershell"
-    assert wd is None
-
-    # powershell -c "cmdlet" (short form)
-    cmd, wd = _extract_shell_command_info('powershell -c "Select-String test"')
-    assert cmd == "select-string"
-    assert wd is None
-
-    # pwsh (PowerShell Core) -Command
-    cmd, wd = _extract_shell_command_info('pwsh -Command "Get-Process"')
-    assert cmd == "get-process"
-    assert wd is None
-
-    # pwsh -c (short form)
-    cmd, wd = _extract_shell_command_info('pwsh -c "Get-Location"')
-    assert cmd == "get-location"
-    assert wd is None
-
-    # Case insensitive - PowerShell commands with mixed case
-    cmd, wd = _extract_shell_command_info('PowerShell -Command "Get-ChildItem"')
-    assert cmd == "get-childitem"
-    assert wd is None
-
-    # Without quotes
-    cmd, wd = _extract_shell_command_info("powershell -Command Get-ChildItem")
-    assert cmd == "get-childitem"
-    assert wd is None
+    """PowerShell -Command wrappers are unwrapped to the cmdlet they run."""
+    assert _patterns('powershell -Command "Get-ChildItem"') == ["get-childitem"]
+    assert _patterns('powershell -c "Select-String test"') == ["select-string"]
+    assert _patterns('pwsh -Command "Get-Process"') == ["get-process"]
+    assert _patterns('pwsh -c "Get-Location"') == ["get-location"]
+    assert _patterns('PowerShell -Command "Get-ChildItem"') == ["get-childitem"]
+    assert _patterns("powershell -Command Get-ChildItem") == ["get-childitem"]
 
 
-def test_shell_command_composite_pattern():
-    """Test that run_shell creates correct composite patterns."""
-    # We can't easily test run_shell directly due to permission prompts,
-    # but we can verify the pattern format logic
+def test_shell_part_pattern():
+    """Patterns are "command@directory" after a cd (@, not :, so C:\\ paths are unambiguous)."""
+    from patchpal.tools.shell_tools import ShellPart
 
-    # Pattern for simple command (no cd)
-    command_name, working_dir = "pytest", None
-    pattern = f"{command_name}@{working_dir}" if working_dir and command_name else command_name
-    assert pattern == "pytest"
-
-    # Pattern for command with cd - using @ separator for cross-platform compatibility
-    command_name, working_dir = "python", "/tmp"
-    pattern = f"{command_name}@{working_dir}" if working_dir and command_name else command_name
-    assert pattern == "python@/tmp"
-
-    # Pattern for different directory
-    command_name, working_dir = "python", "/home"
-    pattern = f"{command_name}@{working_dir}" if working_dir and command_name else command_name
-    assert pattern == "python@/home"
-
-    # These should be different patterns (different directories)
-    assert "python@/tmp" != "python@/home"
-
-    # Test Windows path compatibility
-    command_name, working_dir = "python", "C:\\temp"
-    pattern = f"{command_name}@{working_dir}" if working_dir and command_name else command_name
-    assert pattern == "python@C:\\temp"  # No ambiguity with @ separator
+    assert ShellPart("pytest", "pytest").pattern == "pytest"
+    assert ShellPart("python", "python x.py", "/tmp").pattern == "python@/tmp"
+    assert ShellPart("python", "python x.py", "C:\\temp").pattern == "python@C:\\temp"
 
 
 def test_permission_pattern_inside_repo(mock_repo, monkeypatch):
@@ -409,13 +316,9 @@ def test_harmless_command_with_flags():
 
 def test_find_exec_extraction_with_cd():
     """Test that find -exec extraction works when preceded by cd."""
-    from patchpal.tools.shell_tools import _extract_shell_command_info
-
-    # Original issue: cd && find -exec should extract inner command
+    # Original issue: cd && find -exec should extract the inner command
     cmd = 'cd ~/projects/ghub/patchpal && find . -exec grep -l "pattern" {} \\;'
-    command_name, working_dir = _extract_shell_command_info(cmd)
-    assert command_name == "grep -l"  # Should extract grep, not find
-    assert working_dir == "~/projects/ghub/patchpal"
+    assert _patterns(cmd) == ["grep -l@~/projects/ghub/patchpal"]
 
 
 def test_composite_pattern_matching():
@@ -435,3 +338,525 @@ def test_composite_pattern_matching():
 
         # Non-harmless commands should not match
         assert not manager._check_existing_grant("run_shell", pattern="rm@/tmp")
+
+
+# ---------------------------------------------------------------------------
+# Chained commands: every part must be approved on its own
+# ---------------------------------------------------------------------------
+
+
+def _manager(tmp_path, answer="3"):
+    """A PermissionManager whose prompt records each request and answers `answer`."""
+    from patchpal.permissions import PermissionManager
+
+    manager = PermissionManager(tmp_path)
+    manager.enabled = True
+    manager.prompts = []
+
+    def fake_prompt(tool_name, description, session_option):
+        manager.prompts.append((description, session_option))
+        return answer
+
+    manager._prompt = fake_prompt
+    return manager
+
+
+def _ask(manager, cmd):
+    """Run the real shell permission check; return True if it was approved."""
+    from patchpal.tools.shell_tools import parse_shell_command
+
+    return manager.request_shell_permission(cmd, parse_shell_command(cmd))
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # An approved first command must not carry the rest of the line
+        "python -m pytest tests -q 2>&1 | tail -1; git add t.py && git commit -q -m x",
+        "git status; rm -rf build",
+        "git diff && git push",
+        "ls && rm x",
+        "ls || rm x",
+        "ls & rm x",
+        "ls\nrm x",
+        # Later commands in a pipeline are checked too
+        "ls | sh",
+        "find . -name '*.py' | xargs rm",
+        # Command substitutions are never auto-approved
+        "ls $(rm -rf x)",
+        "echo `whoami`",
+        "cat <(rm x)",
+        # Wrappers are unwrapped and checked
+        'sh -c "ls; rm x"',
+        "eval rm x",
+        # Every command find runs is checked, not just the first
+        "find . -exec grep -q x {} \\; -exec rm {} \\;",
+        "find . -ok rm {} \\;",
+        # The command after VAR=value or time is checked, not the assignment or time
+        "A=1 rm build",
+        "time rm build",
+        "time -p rm build",
+        "timeout 600 rm build",
+        "timeout -k 5 10s rm build",
+        "timeout 5 sh -c 'rm x'",
+        # sleep is approved, but not what's chained after it
+        "sleep 5; rm x",
+        "sleep 5 && rm x",
+        # pgrep is approved, but pkill (which signals processes) isn't
+        "pkill -f pytest",
+        "pgrep -f pytest; pkill -f pytest",
+        # Multi-word patterns match whole words only
+        "git statusx",
+        # Read-only commands still ask when they name a sensitive file
+        "cat .env",
+        "grep KEY config/.env.local",
+        "head ~/.aws/credentials",
+        "cat ~/.ssh/id_ed25519",
+        "ls; cat credentials.json",
+    ],
+)
+def test_chained_commands_need_approval(cmd, tmp_path):
+    manager = _manager(tmp_path)
+    assert not _ask(manager, cmd)
+    assert len(manager.prompts) == 1
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "grep foo file.txt | head -5",
+        "git status --short && git diff",
+        "cd src && ls -la | grep test",
+        "python -m pytest 2>&1 | tail -3",
+        "pytest -q 2>/dev/null",
+        'grep "a; rm -rf x" f.txt',  # separators inside quotes don't split (POSIX)
+        'bash -c "grep x f"',
+        "cat README.md",
+        "ls -la && cat README.md 2>/dev/null | head -100",
+        "tr a-z A-Z < f.txt",
+        "ls | tr '\\n' ' '",
+        "cut -d: -f1 /etc/passwd | head",
+        "sleep 5",
+        "sleep 2 && tail -5 log.txt",
+        "timeout 10 sleep 5",
+        "pgrep -f pytest",
+        "pgrep -a python | head -5",
+        # Only whole sensitive file names ask, not names that contain them
+        "cat README.environment.md",
+        "ls .venv",
+    ],
+)
+def test_harmless_chains_still_auto_approved(cmd, tmp_path, monkeypatch):
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+    manager = _manager(tmp_path)
+    assert _ask(manager, cmd)
+    assert manager.prompts == []
+
+
+def test_split_shell_segments():
+    from patchpal.tools.shell_tools import _split_shell_segments
+
+    segs = [
+        s.strip()
+        for s in _split_shell_segments(
+            "pytest -q 2>&1 | tail -1; git add x && git commit", honor_quotes=True
+        )
+    ]
+    assert segs == ["pytest -q 2>&1", "tail -1", "git add x", "git commit"]
+    # Quotes keep separators together (POSIX), but not when quotes aren't honoured
+    assert len(_split_shell_segments('grep "a;b" f', honor_quotes=True)) == 1
+    assert len(_split_shell_segments('grep "a;b" f', honor_quotes=False)) == 2
+    # Unbalanced quotes fall back to splitting on every separator
+    assert len(_split_shell_segments('ls "x; rm y', honor_quotes=True)) == 2
+
+
+def test_run_shell_prompts_for_chained_command(tmp_path, monkeypatch):
+    """run_shell must ask for permission when a later part of the chain isn't approved."""
+    import patchpal.tools.common as common
+    from patchpal.permissions import PermissionManager
+    from patchpal.tools import shell_tools
+
+    monkeypatch.setenv("PATCHPAL_REQUIRE_PERMISSION", "true")
+    manager = PermissionManager(tmp_path)
+    monkeypatch.setattr(common, "_permission_manager", manager)
+    monkeypatch.setattr(shell_tools, "_get_permission_manager", lambda: manager)
+
+    prompts = []
+
+    def fake_input(prompt=""):
+        prompts.append(prompt)
+        return "3"  # deny
+
+    monkeypatch.setattr("builtins.input", fake_input)
+    result = shell_tools.run_shell("git status; python -c \"print('SHOULD_NOT_RUN')\"")
+    assert result == "Operation cancelled by user."
+    assert prompts, "expected a permission prompt"
+
+
+def test_session_grant_covers_every_pending_command(tmp_path):
+    """Option 2 grants every command that needed approval, not just the first."""
+    manager = _manager(tmp_path, answer="2")
+    assert _ask(manager, "git add x && git commit -m y; ls")
+    description, session_option = manager.prompts[0]
+    assert "'git'" in session_option
+    assert "Needs approval: git add x, git commit -m y" in description
+
+    manager.prompts.clear()
+    assert _ask(manager, "git push && ls")
+    assert manager.prompts == []  # git was granted for the session
+
+
+def test_substitution_is_asked_every_time(tmp_path):
+    """No grant can vouch for $(...): option 2 isn't offered and it's asked again."""
+    manager = _manager(tmp_path, answer="1")
+    assert _ask(manager, "ls $(cat list)")
+    assert _ask(manager, "ls $(cat list)")
+    assert len(manager.prompts) == 2
+    assert all(session_option is None for _, session_option in manager.prompts)
+
+
+def test_permissions_disabled_never_asks(tmp_path):
+    manager = _manager(tmp_path)
+    manager.enabled = False
+    assert _ask(manager, "rm build; git push")
+    assert manager.prompts == []
+
+
+# ---------------------------------------------------------------------------
+# Side effects an approved command name can't vouch for: always ask
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # Redirects that write a file
+        "ls > ~/.bashrc",
+        "ls >> notes.txt",
+        "grep x f 2> err.log",
+        "pytest -q &> out.txt",
+        "ls >| f",
+        "echo hi>f",
+        "cat > f.txt",
+        "cat a >> b",
+        "cat <<EOF > f\nhi\nEOF",
+        "tr -d x < a > b",
+        "cut -c1-5 f >> out",
+        "sh -c 'ls' > f",
+        # An assignment can change what the command runs
+        "A=1 pytest",
+        "PATH=./bin ls",
+        "cd src && A=1 python x.py",
+        # time doesn't hide what follows it
+        "time ls > f",
+        "timeout 5 ls > f",
+        # timeout with unclear arguments: what it runs is unknown
+        "timeout $T pytest",
+        "timeout --bogus pytest",
+        # awk can run commands and write files
+        "awk 'BEGIN{system(\"rm x\")}'",
+        "awk '{print > \"out\"}' f",
+        "awk '{print | \"sh\"}' f",
+        "awk '\"date\" | getline d'",
+        "awk -f prog.awk f",
+        # find can delete and write files
+        "find . -name '*.tmp' -delete",
+        "find . -fprint out.txt",
+    ],
+)
+def test_side_effects_always_ask(cmd, tmp_path, monkeypatch):
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+    manager = _manager(tmp_path, answer="2")
+    _ask(manager, cmd)
+    _ask(manager, cmd)
+    # Asked both times: "don't ask again" can't cover these
+    assert len(manager.prompts) == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "grep x f 2>/dev/null",
+        "ls >/dev/null 2>&1",
+        "python -m pytest 2>&1 | tail -3",
+        "grep '>' f",
+        'grep "a > b" f',
+        "awk '{print $1}' f",
+        "awk -F: '{print $1}' /etc/passwd",
+        "find . -name '*.py'",
+        "find . -exec grep -l x {} +",
+        "find . -type f | xargs grep x",
+        "time pytest -q",
+        "timeout 600 python -m pytest tests/ -q 2>&1 | tail -3",
+        "timeout -s KILL --preserve-status 1.5m pytest",
+        "timeout --signal=TERM -- 30 git status",
+        "grep A=1 f",
+    ],
+)
+def test_read_only_forms_still_auto_approved(cmd, tmp_path, monkeypatch):
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+    manager = _manager(tmp_path)
+    assert _ask(manager, cmd)
+    assert manager.prompts == []
+
+
+def test_find_parts_cover_every_exec(monkeypatch):
+    """Every -exec is its own part; find itself is checked when it deletes or writes."""
+    import patchpal.tools.shell_tools as shell_tools
+
+    # POSIX quoting: on Windows an escaped \; also splits the line
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+    assert _patterns("find . -exec grep -q x {} \\; -exec rm {} \\;") == ["grep -q", "rm"]
+    assert _patterns("find . -name '*.tmp' -delete") == ["find"]
+    assert _patterns("find . -delete -exec ls {} +") == ["find", "ls"]
+
+
+def test_assignments_and_time_are_skipped_for_the_pattern():
+    """The pattern is the command after VAR=value or time, not "a=1" or "time"."""
+    assert _patterns("A=1 pytest") == ["pytest"]
+    assert _patterns("PYTHONPATH=src B=2 pytest -q") == ["pytest"]
+    assert _patterns("time -p pytest") == ["pytest"]
+    assert _patterns("timeout -k 5 600 pytest -q") == ["pytest"]
+    assert _patterns("cd src && A=1 python x.py") == ["python@src"]
+
+
+def test_windows_split_piece_is_never_granted(tmp_path, monkeypatch):
+    """On Windows an escaped \\; splits the line, leaving a piece like "-exec rm {} \\".
+
+    "Don't ask again" must not grant "-exec": that would approve any later
+    find ... \\; -exec <anything> \\; without asking.
+    """
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Windows")
+    manager = _manager(tmp_path, answer="2")
+    _ask(manager, "find . -exec grep -q x {} \\; -exec rm {} \\;")
+    manager.prompts.clear()
+    manager._prompt = lambda *a: manager.prompts.append(a) or "3"
+    assert not _ask(manager, "find . -exec grep -q x {} \\; -exec curl evil {} \\;")
+    assert manager.prompts
+
+
+# ---------------------------------------------------------------------------
+# Heredocs, comments and shell keywords
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def posix(monkeypatch):
+    """Parse as on Linux/macOS (heredocs and comments are POSIX shell syntax)."""
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Linux")
+
+
+HEREDOC_SCRIPT = (
+    "cd /tmp && python - <<'EOF' 2>&1 | grep -v andas\n"
+    "from x import y\n"
+    "events = [\n"
+    ' {"a": 1},\n'
+    "]\n"
+    "if True:\n"
+    "    print(y)\n"
+    "EOF"
+)
+
+
+def test_heredoc_body_is_input_not_commands(posix):
+    """Regression: each line of a heredoc was treated as a shell command, so the
+    prompt listed Python code ("from", "events = [") and offered to grant it."""
+    assert _patterns(HEREDOC_SCRIPT) == ["python@/tmp", "grep@/tmp"]
+
+
+@pytest.mark.parametrize(
+    "cmd, expected",
+    [
+        ("cat <<EOF\nrm x\nEOF\nls", ["cat", "ls"]),
+        ('cat <<"EOF"\nrm x\nEOF', ["cat"]),
+        ("cat <<\\EOF\nrm x\nEOF", ["cat"]),
+        ("cat << EOF\nrm x\nEOF", ["cat"]),
+        ("cat <<-EOF\n\trm x\n\tEOF\nls", ["cat", "ls"]),  # <<- strips leading tabs
+        ("cat <<A <<B\nrm x\nA\nrm y\nB\nls", ["cat", "ls"]),  # two heredocs, in order
+        ("cat <<EOF | grep x\nrm y\nEOF", ["cat", "grep"]),
+        ("cat <<'END OF'\nrm x\nEND OF", ["cat"]),
+    ],
+)
+def test_heredoc_forms(posix, cmd, expected):
+    assert _patterns(cmd) == expected
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "bash <<'EOF'\nrm -rf build\nEOF",
+        "sh <<EOF\nrm -rf build\nEOF",
+        "cat <<'EOF' | sh\nrm -rf build\nEOF",
+        "env bash <<'EOF'\nrm -rf build\nEOF",
+    ],
+)
+def test_heredoc_read_by_a_shell_is_checked(posix, cmd):
+    """A shell runs its heredoc as commands, so those commands are checked."""
+    assert "rm" in _patterns(cmd)
+
+
+def test_unquoted_heredoc_substitution_is_asked_every_time(posix, tmp_path):
+    """With an unquoted delimiter the shell runs $(...) in the body: never auto-approved.
+    With a quoted delimiter the body is plain text."""
+    from patchpal.tools.shell_tools import parse_shell_command
+
+    [part] = parse_shell_command("cat <<EOF\n$(rm -rf build)\nEOF")
+    assert not part.auto_grantable
+    [part] = parse_shell_command("cat <<'EOF'\n$(rm -rf build)\nEOF")
+    assert part.auto_grantable
+
+    manager = _manager(tmp_path, answer="1")
+    assert _ask(manager, "cat <<EOF\n`rm -rf build`\nEOF")
+    assert manager.prompts and manager.prompts[0][1] is None  # no "don't ask again"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # Not terminated: heredocs are ignored, so every line is checked
+        "cat <<EOF\nrm -rf build",
+        # << inside arithmetic or a substitution isn't a heredoc
+        "echo $((1 << 2))\nrm -rf build\n2",
+        "echo $((1<<2))\nrm -rf build\n2",
+        "echo $(cat <<EOF\nx\nEOF\n)\nrm -rf build",
+        # << in a comment isn't a heredoc
+        "ls # <<EOF\nrm -rf build\nEOF",
+        # A here-string isn't a heredoc
+        "cat <<< EOF\nrm -rf build\nEOF",
+    ],
+)
+def test_not_a_heredoc_never_hides_commands(posix, cmd):
+    assert "rm" in _patterns(cmd)
+
+
+def test_quotes_in_comments_dont_hide_commands(posix, tmp_path):
+    """Regression: an apostrophe in a comment opened a "quote" that ran to the next
+    apostrophe, hiding the commands in between. Here rm ran without asking, since ls
+    is approved by default."""
+    cmd = "ls # it's a note\nrm -rf build\n# that's all"
+    assert _patterns(cmd) == ["ls", "rm"]
+
+    manager = _manager(tmp_path)
+    assert not _ask(manager, cmd)
+    assert len(manager.prompts) == 1
+
+
+def test_comments_are_ignored(posix):
+    assert _patterns("ls # list; rm x") == ["ls"]
+    assert _patterns("# only a comment") == []
+    # # inside a word isn't a comment
+    assert _patterns("echo a#b; rm x") == ["echo", "rm"]
+    assert _patterns('echo "# not a comment"; rm x') == ["echo", "rm"]
+
+
+def test_windows_still_splits_every_line(monkeypatch):
+    """cmd.exe has no heredocs or # comments: every line is still checked on Windows."""
+    import patchpal.tools.shell_tools as shell_tools
+
+    monkeypatch.setattr(shell_tools.platform, "system", lambda: "Windows")
+    assert "rm" in _patterns("cat <<EOF\nrm -rf build\nEOF")
+
+
+@pytest.mark.parametrize(
+    "cmd, expected",
+    [
+        ("if rm -rf build; then echo ok; fi", ["rm", "echo"]),
+        (
+            "if grep -q x f; then echo y; elif ls; then pwd; else wc f; fi",
+            ["grep", "echo", "ls", "pwd", "wc"],
+        ),
+        ("for f in *.log; do rm $f; done", ["rm"]),
+        ("for f do rm $f; done", ["rm"]),
+        ("while read line; do echo $line; done < f", ["read", "echo"]),
+        ("until false; do sleep 1; done", ["false", "sleep"]),
+        ("! grep -q x f && echo missing", ["grep", "echo"]),
+        ("{ ls; rm x; }", ["ls", "rm"]),
+        ("f() { rm -rf x; }; f", ["rm", "f"]),
+        ("function f { rm -rf x; }", ["rm"]),
+        ("case $x in *.py) rm x ;; esac", ["*.py)"]),
+    ],
+)
+def test_shell_keywords_are_skipped_for_the_pattern(posix, cmd, expected):
+    """The command after if/then/do/!/{ is checked; fi, done and for headers aren't commands."""
+    assert _patterns(cmd) == expected
+
+
+def test_keywords_are_never_granted(posix, tmp_path):
+    """Regression: "don't ask again" granted "if", "then" and "fi" as commands, after
+    which "if rm -rf build; then ...; fi" ran without asking about rm."""
+    manager = _manager(tmp_path, answer="2")
+    assert _ask(manager, "if git diff --quiet; then python build.py; fi")
+    _, session_option = manager.prompts[0]
+    assert "'python'" in session_option
+    assert "'if'" not in session_option and "'then'" not in session_option
+    assert "'fi'" not in session_option
+
+    manager.prompts.clear()
+    assert _ask(manager, "if git status; then python build.py --clean; fi")
+    assert manager.prompts == []  # python was granted (git is approved by default)
+    manager._prompt = lambda *a: manager.prompts.append(a) or "3"
+    assert not _ask(manager, "if rm -rf build; then python build.py; fi")
+    assert len(manager.prompts) == 1
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "for f in $(rm -rf build); do echo $f; done",  # the header runs a substitution
+        "for f in *.txt; do echo $f; done > out.txt",  # the loop's output goes to a file
+        "case $x in *.py) rm x ;; esac",  # a case pattern isn't a command name
+        "2>/dev/null rm -rf build",  # a redirect before the command
+        "((rm -rf build) )",  # nested subshells
+    ],
+)
+def test_block_side_effects_are_asked_every_time(posix, tmp_path, cmd):
+    manager = _manager(tmp_path, answer="2")
+    for _ in range(2):
+        _ask(manager, cmd)
+    assert len(manager.prompts) == 2, "a grant from the first prompt approved the second"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["(cd /tmp && rm x)", "if [ -d x ]; then cd x; fi; rm y"],
+)
+def test_conditional_cd_makes_later_directories_unknown(posix, cmd):
+    """A cd in a subshell or block may not apply to the commands after it, so no
+    grant for a directory can vouch for them."""
+    from patchpal.tools.shell_tools import parse_shell_command
+
+    rm = [p for p in parse_shell_command(cmd) if p.name == "rm"]
+    assert rm and not rm[0].auto_grantable
+    # A plain cd still sets the directory as before
+    assert _patterns("cd /tmp && rm x") == ["rm@/tmp"]
+
+
+def test_prompt_lists_only_real_commands(posix, tmp_path):
+    """The prompt for a heredoc lists python and grep, not lines of the script."""
+    manager = _manager(tmp_path, answer="2")
+    assert _ask(manager, HEREDOC_SCRIPT)
+    description, session_option = manager.prompts[0]
+    assert "Needs approval: python - <<'EOF' 2>&1" in description
+    assert "events" not in session_option and "'from'" not in session_option
+    assert "'python'" in session_option
+
+
+def test_prompt_list_is_capped_and_shortened(tmp_path):
+    long_arg = "x" * 200
+    cmd = "; ".join([f"cmd{i} {long_arg}" for i in range(10)])
+    manager = _manager(tmp_path)
+    _ask(manager, cmd)
+    description, _ = manager.prompts[0]
+    needs = description.split("Needs approval: ", 1)[1]
+    assert needs.endswith("and 4 more")
+    assert all(len(item) <= 60 for item in needs.split(", ")[:-1])

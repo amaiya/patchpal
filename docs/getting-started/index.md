@@ -1,3 +1,7 @@
+---
+description: "Install PatchPal with pip or run it in Docker/Podman, set up an API key or local model (vLLM, Ollama), and start coding with an AI agent in your terminal."
+---
+
 # Getting Started
 
 ## Installation
@@ -11,12 +15,12 @@ pip install patchpal
 **Optional Features:** PatchPal has optional dependencies for additional functionality:
 
 ```bash
-# Browser automation (13 additional tools for interactive web tasks)
+# Browser automation (14 additional tools for interactive web tasks)
 pip install patchpal[browser]
 python -m playwright install chromium
 ```
 
-See [Built-In Tools](../features/tools.md#browser-automation-7-tools-optional) for details on browser automation features.
+See [Built-In Tools](../features/tools.md#browser-automation-14-tools-optional) for details on browser automation features.
 
 **Supported Operating Systems:**  Linux, MacOS, MS Windows.
 
@@ -85,8 +89,9 @@ This runs PatchPal in an isolated container with:
 1. **Get an API key or a Local LLM Engine**:
    - **[Cloud]** For Anthropic models (default): Sign up at https://console.anthropic.com/
    - **[Cloud]** For OpenAI models: Get a key from https://platform.openai.com/
-   - **[Local]** For vLLM: Install from https://docs.vllm.ai/ (free - no API charges) **Recommended for Local Use**
-   - **[Local]** For Ollama: Install from https://ollama.com/ (⚠️ requires `OLLAMA_CONTEXT_LENGTH=32768` - see Ollama section below)
+   - **[Local]** For vLLM: Install from https://docs.vllm.ai/ (free - no API charges)
+   - **[Local]** For Ollama: Install from https://ollama.com/ (⚠️ set `OLLAMA_CONTEXT_LENGTH`, e.g., `16384` or `32768` - see Ollama section below)
+   - **[Local]** Not sure which local engine to use (vLLM, Ollama, PolyStrata, llama.cpp, ...)? See [Choosing an Inference Engine](../models/local-models.md#choosing-an-inference-engine)
    - For other providers: Check the [LiteLLM documentation](https://docs.litellm.ai/docs/providers)
 
 2. **Set up your API key as environment variable**:
@@ -109,7 +114,7 @@ export HOSTED_VLLM_API_KEY=token-abc123           # optional depending on your v
 
 3. **Run PatchPal**:
 ```bash
-# Use default model (anthropic/claude-sonnet-4-5)
+# Use default model (anthropic/claude-sonnet-5-5)
 patchpal
 
 # Use a specific model via command-line argument
@@ -121,16 +126,24 @@ export HOSTED_VLLM_API_BASE=http://localhost:8000
 export HOSTED_VLLM_API_KEY=token-abc123
 patchpal --model hosted_vllm/openai/gpt-oss-120b
 
-# Use Ollama (local - requires OLLAMA_CONTEXT_LENGTH=32768)
-export OLLAMA_CONTEXT_LENGTH=32768
-patchpal --model ollama_chat/glm-4.7-flash:q4_K_M
+# Use Ollama (local - set OLLAMA_CONTEXT_LENGTH and PATCHPAL_CONTEXT_LIMIT to the same window)
+export OLLAMA_CONTEXT_LENGTH=16384 # or set the context length in the Ollama app's Settings
+PATCHPAL_CONTEXT_LIMIT=16384 patchpal --model ollama_chat/gemma4:e4b
+
+# Use any OpenAI-compatible server (e.g., PolyStrata, llama.cpp, LM Studio) - include /v1 in the URL
+# OPENAI_API_KEY can be any non-empty value if the server doesn't check keys
+OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=dummy PATCHPAL_CONTEXT_LIMIT=32768 \
+  patchpal --model openai/<served-model-name>
 
 # Or set the model via environment variable
 export PATCHPAL_MODEL=anthropic/claude-opus-4-5
 patchpal
 ```
 
-**Tip for Local Models:** Local models (i.e., models served by Ollama or vLLM) may work better with these settings:
-- `PATCHPAL_MINIMAL_TOOLS=true` and `PATCHPAL_ENABLE_WEB=false` - For models **with** function calling: Provides only essential tools (`read_file`, `read_lines`, `write_file`, `edit_file`, `run_shell`), reducing tool confusion
-- `PATCHPAL_REACT_MODE=true` - For models **without** function calling: Enables text-based tool invocation (see [ReAct mode docs](../models/local-models.md#react-mode-for-models-without-function-calling))
-- For Ollama, additionally setting `PATCHPAL_STREAM_OUTPUT=false` [may help with tool call reliability](https://github.com/openclaw/openclaw/issues/5769)
+**Tip for Local Models:** Local models (i.e., models served by Ollama or vLLM) work best with these settings:
+
+- **Always:** set `PATCHPAL_CONTEXT_LIMIT` to your served window (e.g., `32768` to match `OLLAMA_CONTEXT_LENGTH=32768`, or `16384` on resource-constrained machines). PatchPal can't detect it from the server. At 64K or less, PatchPal uses [TinyAgent](../context-management.md#small-context-windows-tinyagent), which includes minimal tools plus small-window compaction and reading.
+- **Model with function calling, window over 64K:** `PATCHPAL_MINIMAL_TOOLS=true` limits tools to `read_file`, `read_lines`, `write_file`, `edit_file`, `run_shell`, reducing tool confusion.
+- **Model without function calling:** `PATCHPAL_REACT_MODE=true` enables text-based tool invocation (see [ReAct mode docs](../models/local-models.md#react-mode-for-models-without-function-calling)).
+- **Ollama:** `PATCHPAL_STREAM_OUTPUT=false` was a workaround for [unreliable streamed tool calls](https://github.com/openclaw/openclaw/issues/5769). PatchPal now handles Ollama's streamed tool calls correctly, so this may no longer be needed; try it if tool calls still fail.
+- **Offline:** `PATCHPAL_ENABLE_WEB=false` disables web tools.

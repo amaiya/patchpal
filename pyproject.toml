@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "patchpal"
 dynamic = ["version"]
-description = "An agentic coding and automation assistant, supporting both local and cloud LLMs"
+description = "A Python-native coding agent harness for regulated environments."
 readme = "README.md"
 authors = [
     { name = "PatchPal Contributors" }
@@ -13,7 +13,7 @@ authors = [
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -25,7 +25,7 @@ classifiers = [
 ]
 requires-python = ">=3.10"
 dependencies = [
-    "litellm<=1.82.6",
+    "litellm",
     "requests>=2.31.0",
     "beautifulsoup4>=4.12.0",
     "ddgs>=1.0.0",
@@ -63,6 +63,7 @@ docs = [
 
 [project.urls]
 Homepage = "https://github.com/amaiya/patchpal"
+Documentation = "https://amaiya.github.io/patchpal/"
 Repository = "https://github.com/amaiya/patchpal"
 Issues = "https://github.com/amaiya/patchpal/issues"
 
@@ -95,6 +96,11 @@ addopts = [
     "-v",
     "--strict-markers",
     "--tb=short",
+    # Skip tests that start real containers (run them with: pytest -m container)
+    "-m", "not container",
+]
+markers = [
+    "container: starts real Podman containers from the sandbox image (slow; run with -m container)",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",

@@ -1,3 +1,7 @@
+---
+description: "Use PatchPal headless from Python: create an agent, run tasks, add custom tools, and build human-in-the-loop or fully automated AI coding workflows."
+---
+
 # Python SDK
 
 PatchPal can be used programmatically from Python scripts or a REPL, giving you full agent capabilities with an easy-to-use Python SDK (Software Development Kit). **PatchPal supports both human-in-the-loop workflows (default) and fully autonomous operation** through [Autopilot mode](autopilot.md). By default, users maintain control through interactive permission prompts, making it ideal for code assistance, debugging, and automation tasks that benefit from human oversight. For fully autonomous iterative development, see the [Autopilot documentation](autopilot.md).
@@ -34,6 +38,16 @@ print(response)
     response = agent.run("List Python files")
     ```
     See [Local Models - ReAct Mode](../models/local-models.md#react-mode-for-models-without-function-calling) for more details.
+
+!!! tip "Using Local Models With Small Context Windows"
+    For models served with small context windows (64K or less, common with local models), use `create_tiny_agent()`. It compacts into a short handoff note when the context fills up, caps tool output to the window size, and uses minimal tools by default:
+    ```python
+    from patchpal import create_tiny_agent
+
+    agent = create_tiny_agent(model_id="ollama_chat/gemma4:e4b")
+    response = agent.run("What does the retry logic in client.py do?")
+    ```
+    Set `PATCHPAL_CONTEXT_LIMIT` to your served window size (e.g., `16384`). Unlike the CLI, `create_agent()` doesn't switch to TinyAgent automatically. See [Small Context Windows](../context-management.md#small-context-windows-tinyagent) for more details.
 
 ## Adding Custom Tools
 

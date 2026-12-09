@@ -1,5 +1,5 @@
 site_name: PatchPal Documentation
-site_description: An agentic coding and automation assistant, supporting both local and cloud LLMs
+site_description: A Python-native AI coding and automation agent harness for local and cloud LLMs, built for private data and resource-constrained machines.
 site_url: https://amaiya.github.io/patchpal/
 repo_url: https://github.com/amaiya/patchpal
 repo_name: amaiya/patchpal

@@ -9,6 +9,10 @@ import threading
 import time
 from typing import Optional
 
+# Delta/message fields providers use for reasoning text, in the same priority order as
+# the agent's capture (llama.cpp/LiteLLM: reasoning_content; others: reasoning, reasoning_text)
+REASONING_FIELDS = ("reasoning_content", "reasoning", "reasoning_text")
+
 
 class StreamRenderer:
     """
@@ -57,6 +61,23 @@ class StreamRenderer:
         self._first_token_time: Optional[float] = None
         self._spinner_index = 0
         self._last_output = ""
+        # While paused (e.g., reasoning text is being printed), the spinner doesn't draw.
+        # The lock keeps the spinner thread from writing in the middle of other output.
+        self._paused = False
+        self._lock = threading.Lock()
+
+    def pause(self):
+        """Stop drawing the spinner and clear its line, so other text can be printed."""
+        with self._lock:
+            if not self._paused:
+                self._paused = True
+                self._clear_line()
+                self._last_output = ""
+
+    def resume(self):
+        """Resume drawing the spinner after pause()."""
+        with self._lock:
+            self._paused = False
 
     def start(self):
         """Start the streaming renderer."""
@@ -144,11 +165,14 @@ class StreamRenderer:
 
         message = " ".join(parts)
 
-        # Only update if changed (reduces flicker)
-        if message != self._last_output:
-            self._clear_line()
-            print(message, end="", flush=True)
-            self._last_output = message
+        # Only update if changed (reduces flicker); never draw over paused output
+        with self._lock:
+            if self._paused:
+                return
+            if message != self._last_output:
+                self._clear_line()
+                print(message, end="", flush=True)
+                self._last_output = message
 
     def _clear_line(self):
         """Clear the current line."""
@@ -156,7 +180,9 @@ class StreamRenderer:
         print("\r\033[K", end="", flush=True)
 
 
-def stream_completion(completion_call, show_progress: bool = True):
+def stream_completion(
+    completion_call, show_progress: bool = True, show_reasoning: Optional[bool] = None
+):
     """
     Wrapper to add streaming progress indicator to any LiteLLM completion call.
 
@@ -166,6 +192,8 @@ def stream_completion(completion_call, show_progress: bool = True):
     Args:
         completion_call: Callable that makes the litellm.completion() call
         show_progress: Whether to show progress indicator
+        show_reasoning: Print reasoning text live (dim) as it streams. Defaults to
+            PATCHPAL_SHOW_REASONING (config.SHOW_REASONING, default false).
 
     Returns:
         The completion response (same format as litellm.completion)
@@ -184,6 +212,11 @@ def stream_completion(completion_call, show_progress: bool = True):
         # No progress indicator - just call directly
         return completion_call(stream=False)
 
+    if show_reasoning is None:
+        from patchpal.config import config
+
+        show_reasoning = config.SHOW_REASONING
+
     try:
         # Try streaming mode
         stream = completion_call(stream=True)
@@ -193,7 +226,12 @@ def stream_completion(completion_call, show_progress: bool = True):
 
         # Accumulate response
         accumulated_content = ""
+        # Reasoning text (e.g., gpt-oss, Qwen3, LFM via Ollama/vLLM/llama.cpp), kept under the
+        # field name the provider uses so it can be passed back the same way
+        accumulated_reasoning = ""
+        reasoning_field_name = None
         accumulated_tool_calls = []
+        tool_call_slots = {}  # stream index -> position in accumulated_tool_calls
         response_model = None
         response_usage = None
         finish_reason = None
@@ -209,6 +247,17 @@ def stream_completion(completion_call, show_progress: bool = True):
         max_cache_read_tokens = 0
 
         token_count = 0
+
+        # Live reasoning display (show_reasoning): True while reasoning text is being printed
+        reasoning_open = False
+
+        def end_reasoning():
+            """Finish the reasoning block with a newline and bring the spinner back."""
+            nonlocal reasoning_open
+            if reasoning_open:
+                print("\033[0m\n", end="", flush=True)
+                reasoning_open = False
+                renderer.resume()
 
         try:
             for chunk in stream:
@@ -245,11 +294,46 @@ def stream_completion(completion_call, show_progress: bool = True):
                 if hasattr(delta, "content") and delta.content:
                     accumulated_content += delta.content
 
+                # Accumulate reasoning (field name varies by provider; use the first one
+                # seen so a provider that fills several doesn't duplicate the text)
+                for field in REASONING_FIELDS:
+                    if reasoning_field_name not in (None, field):
+                        continue
+                    value = getattr(delta, field, None)
+                    if isinstance(value, str) and value:
+                        accumulated_reasoning += value
+                        reasoning_field_name = field
+                        if show_reasoning:
+                            shown = value
+                            if not reasoning_open:
+                                renderer.pause()
+                                print("\033[2m💭 ", end="", flush=True)
+                                reasoning_open = True
+                                shown = shown.lstrip("\n")  # don't start with a blank line
+                            print(f"\033[2m{shown}", end="", flush=True)
+                        break
+
+                # Answer text or a tool call ends the reasoning block
+                if reasoning_open and (
+                    getattr(delta, "content", None) or getattr(delta, "tool_calls", None)
+                ):
+                    end_reasoning()
+
                 # Accumulate tool calls
                 if hasattr(delta, "tool_calls") and delta.tool_calls:
                     for tc in delta.tool_calls:
-                        # Ensure we have enough slots
-                        while len(accumulated_tool_calls) <= tc.index:
+                        # Find this chunk's call. Anthropic/OpenAI-style streams split one
+                        # call across chunks with the same index, sending the id only on the
+                        # first. Ollama (via LiteLLM) sends each complete call in its own
+                        # chunk, all with index 0 but a new id, so a different id at the same
+                        # index starts a new call (otherwise parallel calls are merged into
+                        # one invalid arguments string).
+                        slot = tool_call_slots.get(tc.index)
+                        if slot is None or (
+                            tc.id
+                            and accumulated_tool_calls[slot]["id"]
+                            and tc.id != accumulated_tool_calls[slot]["id"]
+                        ):
                             accumulated_tool_calls.append(
                                 {
                                     "id": None,
@@ -257,17 +341,17 @@ def stream_completion(completion_call, show_progress: bool = True):
                                     "function": {"name": "", "arguments": ""},
                                 }
                             )
+                            slot = len(accumulated_tool_calls) - 1
+                            tool_call_slots[tc.index] = slot
 
                         # Update tool call data
                         if tc.id:
-                            accumulated_tool_calls[tc.index]["id"] = tc.id
+                            accumulated_tool_calls[slot]["id"] = tc.id
                         if hasattr(tc, "function"):
                             if tc.function.name:
-                                accumulated_tool_calls[tc.index]["function"]["name"] = (
-                                    tc.function.name
-                                )
+                                accumulated_tool_calls[slot]["function"]["name"] = tc.function.name
                             if tc.function.arguments:
-                                accumulated_tool_calls[tc.index]["function"]["arguments"] += (
+                                accumulated_tool_calls[slot]["function"]["arguments"] += (
                                     tc.function.arguments
                                 )
 
@@ -280,6 +364,9 @@ def stream_completion(completion_call, show_progress: bool = True):
                     response_model = chunk.model
 
         finally:
+            # Close an open reasoning block first: stop() clears the current line, which
+            # would otherwise erase the last partial line of reasoning
+            end_reasoning()
             renderer.stop()
 
         # Normalize model name for cost calculation (import from agent.py)
@@ -331,6 +418,10 @@ def stream_completion(completion_call, show_progress: bool = True):
         message = Message(
             content=accumulated_content or None, role="assistant", tool_calls=tool_calls_obj
         )
+        # Attach reasoning so the agent can capture it (PATCHPAL_CAPTURE_REASONING) and pass
+        # it back on later turns; without this, streaming silently dropped it
+        if accumulated_reasoning.strip():
+            setattr(message, reasoning_field_name, accumulated_reasoning)
 
         # Create choice object
         choice = Choices(finish_reason=finish_reason or "stop", index=0, message=message)

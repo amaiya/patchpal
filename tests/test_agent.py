@@ -6,6 +6,7 @@ import os
 os.environ["PATCHPAL_ENABLE_MCP"] = "false"
 os.environ["PATCHPAL_STREAM_OUTPUT"] = "false"
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,10 +14,12 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def mock_memory_file(tmp_path, monkeypatch):
-    """Mock MEMORY_FILE to prevent loading user's actual MEMORY.md in tests."""
-    # Create a non-existent path so MEMORY.md loading returns early
+    """Mock MEMORY_FILE and skip memory loading, so tests don't see the user's MEMORY.md."""
     fake_memory = tmp_path / "nonexistent" / "MEMORY.md"
     monkeypatch.setattr("patchpal.tools.common.MEMORY_FILE", fake_memory)
+    monkeypatch.setattr(
+        "patchpal.agent.function_calling.PatchPalAgent._load_project_memory", lambda self: None
+    )
 
     # Mock MCP tool loading to return empty lists (prevent loading user's MCP servers)
     # This makes tests faster and more predictable
@@ -31,11 +34,12 @@ def mock_memory_file(tmp_path, monkeypatch):
 def test_create_agent_default_model():
     """Test creating an agent with default model."""
     from patchpal.agent import create_agent
+    from patchpal.config import DEFAULT_MODEL
 
     agent = create_agent()
 
     # Verify agent was created with default model
-    assert agent.model_id == "anthropic/claude-sonnet-4-5"
+    assert agent.model_id == DEFAULT_MODEL
     assert agent.messages == []
 
 
@@ -429,6 +433,79 @@ def test_agent_returns_immediately_on_cancellation(monkeypatch):
         TOOL_FUNCTIONS["run_shell"] = original_run_shell
 
 
+def test_cancellation_skips_rest_of_tool_call_batch(monkeypatch):
+    """Cancelling one call in a batch skips the remaining calls instead of prompting for each.
+
+    Regression: pressing Ctrl-C at a permission prompt cancelled that call, but the next
+    call in the same batch immediately showed another prompt (once per remaining call).
+    """
+    from patchpal.agent import create_agent
+    from patchpal.agent.function_calling import TOOL_FUNCTIONS
+
+    monkeypatch.setenv("PATCHPAL_REQUIRE_PERMISSION", "false")
+    monkeypatch.setenv("PATCHPAL_STREAM_OUTPUT", "false")
+
+    executed = []
+
+    def make_tool_call(call_id, name, args):
+        tc = MagicMock()
+        tc.id = call_id
+        tc.function.name = name
+        tc.function.arguments = args
+        return tc
+
+    def mock_completion(*args, **kwargs):
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message = MagicMock()
+        mock_response.choices[0].message.content = ""
+        mock_response.choices[0].message.tool_calls = [
+            make_tool_call(
+                "call_1", "edit_file", '{"path": "a.py", "old_string": "x", "new_string": "y"}'
+            ),
+            make_tool_call(
+                "call_2", "edit_file", '{"path": "b.py", "old_string": "x", "new_string": "y"}'
+            ),
+            make_tool_call("call_3", "read_file", '{"path": "c.py"}'),
+        ]
+        return mock_response
+
+    def mock_edit_file(path, old_string, new_string):
+        executed.append(("edit_file", path))
+        if path == "a.py":
+            return "Operation cancelled by user."  # User pressed Ctrl-C at the prompt
+        return f"Edited {path}"
+
+    def mock_read_file(path):
+        executed.append(("read_file", path))  # No permission needed, so it would run silently
+        return "contents"
+
+    originals = {name: TOOL_FUNCTIONS[name] for name in ("edit_file", "read_file")}
+    TOOL_FUNCTIONS["edit_file"] = mock_edit_file
+    TOOL_FUNCTIONS["read_file"] = mock_read_file
+
+    try:
+        with patch(
+            "patchpal.agent.function_calling.litellm.completion", side_effect=mock_completion
+        ) as completion:
+            agent = create_agent()
+            result = agent.run("Make some edits")
+
+        # Only the cancelled call ran; the rest of the batch was skipped
+        assert executed == [("edit_file", "a.py")]
+        assert result == "Operation cancelled by user."
+        assert completion.call_count == 1  # Returned without another LLM call
+
+        # Every tool call still has exactly one result (required by Bedrock/Anthropic)
+        tool_results = [m for m in agent.messages if m.get("role") == "tool"]
+        assert [m["tool_call_id"] for m in tool_results] == ["call_1", "call_2", "call_3"]
+        assert tool_results[0]["content"] == "Operation cancelled by user."
+        for skipped in tool_results[1:]:
+            assert skipped["content"].startswith("Skipped: a previous operation")
+    finally:
+        TOOL_FUNCTIONS.update(originals)
+
+
 def test_agent_doesnt_trigger_on_file_containing_cancellation_text(monkeypatch):
     """Test that reading a file containing 'Operation cancelled by user' doesn't trigger early exit."""
     from patchpal.agent.function_calling import TOOL_FUNCTIONS, create_agent
@@ -700,6 +777,41 @@ def test_prompt_caching_excludes_trailing_datetime_system_message():
     assert cached_system_count == 1
 
 
+def test_prompt_caching_does_not_persist_markers_on_list_content():
+    """Cache markers must not leak into the caller's messages (e.g. self.messages).
+
+    Multimodal tool results (Anthropic images) have list content. Marking them in
+    place persisted the marker into history; stale markers then accumulated and
+    filled Bedrock's 4 slots, so the newest messages were never cached.
+    """
+    from patchpal.agent.function_calling import _apply_prompt_caching
+
+    model = "anthropic/claude-sonnet-4-5"
+    history = []
+    for turn in range(6):
+        history.append({"role": "user", "content": f"q{turn}"})
+        history.append(
+            {
+                "role": "tool",
+                "tool_call_id": f"t{turn}",
+                "name": "read_file",
+                "content": [
+                    {"type": "text", "text": "Image loaded successfully"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
+                ],
+            }
+        )
+        messages = [{"role": "system", "content": "SYSTEM PROMPT"}] + history
+        cached = _apply_prompt_caching(messages, model)
+
+        # Newest two messages and the system prompt are always cached
+        assert _has_cache_marker(cached[0])
+        assert _has_cache_marker(cached[-1])
+        assert _has_cache_marker(cached[-2])
+        # History itself is never mutated
+        assert not any(_has_cache_marker(m) for m in history)
+
+
 def test_datetime_message_distinct_from_system_prompt():
     """The date/time message must be a separate string from SYSTEM_PROMPT.
 
@@ -853,6 +965,59 @@ def test_agent_handles_keyboard_interrupt_with_multiple_tool_calls(monkeypatch):
             for response in tool_responses:
                 assert "interrupted" in response["content"].lower()
 
+    finally:
+        TOOL_FUNCTIONS["read_file"] = original_read_file
+
+
+def test_agent_handles_keyboard_interrupt_after_partial_tool_results(monkeypatch):
+    """Ctrl-C on a later tool call must still add results for the remaining calls.
+
+    Regression: cleanup only checked messages[-1]; once the first tool result was
+    appended, the assistant message was no longer last, so the interrupted calls got
+    no result and Bedrock rejected every later request ("Expected toolResult blocks").
+    """
+    from patchpal.agent import create_agent
+    from patchpal.agent.function_calling import TOOL_FUNCTIONS
+
+    monkeypatch.setenv("PATCHPAL_REQUIRE_PERMISSION", "false")
+
+    tool_calls = []
+    for i in range(1, 4):
+        tc = MagicMock()
+        tc.id = f"call_{i}"
+        tc.function.name = "read_file"
+        tc.function.arguments = f'{{"path": "file{i}.txt"}}'
+        tool_calls.append(tc)
+
+    mock_response = MagicMock()
+    mock_response.choices = [MagicMock()]
+    mock_response.choices[0].message = MagicMock()
+    mock_response.choices[0].message.content = ""
+    mock_response.choices[0].message.tool_calls = tool_calls
+
+    original_read_file = TOOL_FUNCTIONS["read_file"]
+    call_count = [0]
+
+    def mock_read_file(path):
+        call_count[0] += 1
+        if call_count[0] == 2:
+            raise KeyboardInterrupt()
+        return "contents"
+
+    TOOL_FUNCTIONS["read_file"] = mock_read_file
+    try:
+        with patch(
+            "patchpal.agent.function_calling.litellm.completion", return_value=mock_response
+        ):
+            agent = create_agent()
+            with pytest.raises(KeyboardInterrupt):
+                agent.run("Read three files")
+
+            tool_msgs = [m for m in agent.messages if m.get("role") == "tool"]
+            assert [m["tool_call_id"] for m in tool_msgs] == ["call_1", "call_2", "call_3"]
+            assert tool_msgs[0]["content"] == "contents"
+            assert "interrupted" in tool_msgs[1]["content"].lower()
+            assert "interrupted" in tool_msgs[2]["content"].lower()
     finally:
         TOOL_FUNCTIONS["read_file"] = original_read_file
 
@@ -1248,3 +1413,101 @@ def test_llm_timeout_passed_to_completion(monkeypatch):
         assert len(completion_kwargs) > 0
         assert "timeout" in completion_kwargs[0]
         assert completion_kwargs[0]["timeout"] == 300  # Default value
+
+
+def test_malformed_tool_arguments_dont_break_later_requests(monkeypatch, capsys):
+    """A malformed tool call must not poison the history.
+
+    Regression: qwen3.5:4b emitted read_file arguments with extra data after the JSON object.
+    PatchPal reported "Invalid arguments", but kept the raw string in the history, and LiteLLM's
+    Ollama adapter re-parses past tool call arguments on every request, so every later request
+    raised "JSONDecodeError: Extra data".
+    """
+    from litellm.llms.ollama.chat.transformation import OllamaChatConfig
+    from litellm.types.utils import ChatCompletionMessageToolCall, Function
+
+    from patchpal.agent import create_agent
+    from patchpal.agent.function_calling import TOOL_FUNCTIONS
+
+    monkeypatch.setenv("PATCHPAL_REQUIRE_PERMISSION", "false")
+    monkeypatch.setenv("PATCHPAL_STREAM_OUTPUT", "false")
+    bad_args = '{"path": "/repo/CONTRIBUTING.md"}{"path": "x"}'
+    executed = []
+    sent_messages = []
+
+    def mock_completion(*args, **kwargs):
+        # Convert messages as LiteLLM does for Ollama; raises on malformed history.
+        # LiteLLM serializes tool call objects to dicts before this step.
+        serialized = [
+            {
+                "role": m["role"],
+                "content": m.get("content") or "",
+                **(
+                    {"tool_calls": [tc.model_dump() for tc in m["tool_calls"]]}
+                    if m.get("tool_calls")
+                    else {}
+                ),
+            }
+            for m in kwargs["messages"]
+        ]
+        OllamaChatConfig().transform_request(
+            model="qwen3.5:4b",
+            messages=serialized,
+            optional_params={},
+            litellm_params={},
+            headers={},
+        )
+        sent_messages.append(kwargs["messages"])
+        response = MagicMock()
+        response.choices = [MagicMock()]
+        if len(sent_messages) == 1:
+            response.choices[0].message.content = ""
+            response.choices[0].message.tool_calls = [
+                ChatCompletionMessageToolCall(
+                    id="call_1",
+                    type="function",
+                    function=Function(name="read_file", arguments=bad_args),
+                )
+            ]
+        else:
+            response.choices[0].message.content = "Done."
+            response.choices[0].message.tool_calls = None
+        return response
+
+    original = TOOL_FUNCTIONS["read_file"]
+    TOOL_FUNCTIONS["read_file"] = lambda path: executed.append(path) or "contents"
+    try:
+        with patch(
+            "patchpal.agent.function_calling.litellm.completion", side_effect=mock_completion
+        ):
+            agent = create_agent(model_id="ollama_chat/qwen3.5:4b")
+            result = agent.run("Read CONTRIBUTING.md")
+    finally:
+        TOOL_FUNCTIONS["read_file"] = original
+
+    assert result == "Done."  # Second request succeeded instead of raising
+    assert executed == []  # Malformed call still isn't executed
+    tool_msg = next(m for m in agent.messages if m.get("role") == "tool")
+    # The error says how to fix the call (one file per read_file call)
+    assert tool_msg["content"].startswith("Error: Invalid JSON arguments for read_file.")
+    assert "reads one file per call" in tool_msg["content"]
+    # The raw arguments are shown so malformed calls can be diagnosed
+    assert bad_args in capsys.readouterr().out
+    # History keeps the first valid object, so it records what was attempted
+    assistant = next(m for m in agent.messages if m.get("tool_calls"))
+    assert json.loads(assistant["tool_calls"][0].function.arguments) == {
+        "path": "/repo/CONTRIBUTING.md"
+    }
+
+
+def test_invalid_arguments_message_explains_fix():
+    from patchpal.agent.function_calling import _invalid_arguments_message
+
+    for tool in ("read_file", "read_lines"):
+        msg = _invalid_arguments_message(tool)
+        assert msg.startswith(f"Error: Invalid JSON arguments for {tool}.")
+        assert f"make a separate {tool} call for each" in msg
+    msg = _invalid_arguments_message("edit_file")
+    assert msg.startswith("Error: Invalid JSON arguments for edit_file.")
+    assert "single JSON object" in msg
+    assert "read" not in msg.split(".", 1)[1]  # No file-reading advice for other tools

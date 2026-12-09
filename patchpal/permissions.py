@@ -7,6 +7,16 @@ from typing import Optional
 
 from patchpal.config import config
 
+# The "Needs approval" list in shell prompts: at most this many commands, each shortened
+_MAX_LISTED = 6
+_MAX_COMMAND_CHARS = 60
+
+
+def _shorten(text: str, limit: int = _MAX_COMMAND_CHARS) -> str:
+    """One line of at most limit characters, with "..." if cut."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
 
 class PermissionManager:
     """Manages user permissions for tool execution."""
@@ -89,7 +99,8 @@ class PermissionManager:
             "find",
             # Directory listing
             "ls",
-            # File reading/paging
+            # File reading/paging (a redirect to a file or a $(...) is still asked every time)
+            "cat",
             "head",
             "tail",
             "sed -n",  # Stream editor (read-only display mode: sed -n 'Np')
@@ -99,11 +110,18 @@ class PermissionManager:
             "file",
             "stat",
             "awk",  # Text processing (read-only when not using -i)
+            "tr",
+            "cut",
             # Command/path info
             "which",
             "whereis",
             # Current directory
             "pwd",
+            # Printing text (a redirect to a file or a $(...) is still asked every time)
+            "echo",
+            "printf",
+            # Waiting
+            "sleep",
             # Network diagnostic
             "ifconfig",
             # Disk/system info
@@ -112,6 +130,7 @@ class PermissionManager:
             # Process info
             "ps",
             "top",
+            "pgrep",  # Lists matching PIDs only (pkill, which signals, isn't approved)
             # System info
             "uname",
             # ============================================================================
@@ -326,13 +345,16 @@ class PermissionManager:
                     if " " not in granted_lower and command_name.startswith(granted_lower + " "):
                         return True
 
-            # Check if full command starts with any granted pattern (for multi-word commands like "git status")
-            # Only do startswith matching for multi-word patterns (contain spaces)
+            # Check if the command starts with a granted multi-word pattern (e.g. "git status").
+            # full_command must be a single command: run_shell checks each part of a chain
+            # separately. Match whole words, so "git status" doesn't match "git statusx".
             if full_command:
                 cmd_lower = full_command.strip().lower()
                 for granted_pattern in grant_list[tool_name]:
-                    # Only use startswith for multi-word patterns
-                    if " " in granted_pattern and cmd_lower.startswith(granted_pattern.lower()):
+                    granted_lower = granted_pattern.lower()
+                    if " " in granted_lower and (
+                        cmd_lower == granted_lower or cmd_lower.startswith(granted_lower + " ")
+                    ):
                         return True
 
         return False
@@ -410,6 +432,69 @@ class PermissionManager:
             else:
                 self.session_grants[tool_name] = True
 
+    @staticmethod
+    def _log(
+        tool_name: str,
+        description: str,
+        outcome: str,
+        pattern: Optional[str] = None,
+        context: Optional[str] = None,
+    ):
+        """Write an audit entry: outcome is an approval type, or "user_rejected"."""
+        try:
+            from patchpal.tools.audit import log_action_approved, log_action_blocked
+
+            kwargs = dict(
+                tool_name=tool_name,
+                description=description,
+                pattern=pattern,
+                context={"working_dir": context} if context else None,
+            )
+            if outcome == "user_rejected":
+                log_action_blocked(reason=outcome, **kwargs)
+            else:
+                log_action_approved(approval_type=outcome, **kwargs)
+        except Exception:
+            pass  # Don't fail if audit logging fails
+
+    @staticmethod
+    def _prompt(tool_name: str, description: str, session_option: Optional[str]) -> str:
+        """Show a permission request and return the choice: "1", "2" or "3".
+
+        Args:
+            session_option: Text of option 2 ("Yes, and don't ask again ..."), or None
+                to offer only 1 and 3
+        """
+        import sys
+
+        # Use stderr to avoid Rich console capture
+        sys.stderr.write("\n" + "=" * 80 + "\n")
+        sys.stderr.write(f"\033[1;33m{tool_name.replace('_', ' ').title()}\033[0m\n")
+        sys.stderr.write("-" * 80 + "\n")
+        sys.stderr.write(description + "\n")
+        sys.stderr.write("-" * 80 + "\n")
+        sys.stderr.write("\nDo you want to proceed?\n")
+        sys.stderr.write("  1. Yes\n")
+        if session_option:
+            sys.stderr.write(f"  2. {session_option}\n")
+        sys.stderr.write("  3. No, and tell me what to do differently\n")
+        sys.stderr.flush()
+
+        valid = ("1", "2", "3") if session_option else ("1", "3")
+        while True:
+            try:
+                # The prompt parameter keeps the prompt visible during editing
+                choice = input(f"\n\033[1;36mChoice [{'/'.join(valid)}]:\033[0m ").strip()
+            except (EOFError, KeyboardInterrupt):
+                choice = "3"
+            if choice in valid:
+                if choice == "3":
+                    sys.stderr.write("\n\033[1;31mOperation cancelled.\033[0m\n")
+                    sys.stderr.flush()
+                return choice
+            sys.stderr.write(f"Invalid choice. Please enter {', '.join(valid)}.\n")
+            sys.stderr.flush()
+
     def request_permission(
         self,
         tool_name: str,
@@ -420,12 +505,16 @@ class PermissionManager:
     ) -> bool:
         """Request permission from user to execute a tool.
 
+        For shell command lines, use request_shell_permission, which checks every
+        command in a chain or pipeline.
+
         Args:
             tool_name: Name of the tool (e.g., 'run_shell', 'write_file')
             description: Human-readable description of what will be executed
-            pattern: Optional pattern for matching (e.g., 'pytest' for pytest commands, 'python:/tmp' for python in /tmp)
+            pattern: Optional pattern for matching (e.g., 'pytest' for pytest commands, 'python@/tmp' for python in /tmp)
             context: Optional context string for display (e.g., working directory)
-            full_command: Optional full command string (e.g., 'git status' for multi-word matching)
+            full_command: Optional single shell command (not a chain) for multi-word
+                pattern matching (e.g., 'git status --short' matches 'git status')
 
         Returns:
             True if permission granted, False otherwise
@@ -434,137 +523,94 @@ class PermissionManager:
         if not self.enabled:
             return True
 
-        # Check if already granted (with full_command for multi-word pattern matching)
         if self._check_existing_grant(tool_name, pattern, full_command):
-            # Log that permission was auto-granted from previous session grant
-            try:
-                from patchpal.tools.audit import log_action_approved
-
-                log_action_approved(
-                    tool_name=tool_name,
-                    description=description,
-                    approval_type="auto_granted",
-                    pattern=pattern,
-                    context={"working_dir": context} if context else None,
-                )
-            except Exception:
-                pass  # Don't fail if audit logging fails
+            self._log(tool_name, description, "auto_granted", pattern, context)
             return True
 
-        # Display the request - use stderr to avoid Rich console capture
-        import sys
-
-        sys.stderr.write("\n" + "=" * 80 + "\n")
-        sys.stderr.write(f"\033[1;33m{tool_name.replace('_', ' ').title()}\033[0m\n")
-        sys.stderr.write("-" * 80 + "\n")
-        sys.stderr.write(description + "\n")
-        sys.stderr.write("-" * 80 + "\n")
-
-        # Get user input
-        # Get the actual repository root for display (match Claude Code's UX)
-        from pathlib import Path
-
-        repo_root = Path(".").resolve()
-
-        sys.stderr.write("\nDo you want to proceed?\n")
-        sys.stderr.write("  1. Yes\n")
-        if pattern:
-            # For file operations, pattern is the directory (e.g., "tmp/")
-            # For shell commands, pattern is the command name (e.g., "python")
-            if tool_name in ("edit_file", "write_file"):
-                # File operation - show directory context
-                if pattern.endswith("/"):
-                    # Outside repo - directory pattern like "tmp/"
-                    sys.stderr.write(
-                        f"  2. Yes, and don't ask again this session for edits in {pattern}\n"
-                    )
-                else:
-                    # Inside repo - file path pattern
-                    sys.stderr.write(
-                        f"  2. Yes, and don't ask again this session for edits to {pattern}\n"
-                    )
-            elif tool_name == "run_shell":
-                # Shell command - show working directory context
-                # Extract command name from pattern (could be "python" or "python@/tmp")
-                # Using @ separator for cross-platform compatibility (: conflicts with Windows paths)
-                command_name = pattern.split("@")[0] if "@" in pattern else pattern
-
-                # Use context (working_dir) if provided, otherwise use repo_root
-                display_dir = context if context else str(repo_root)
-
-                sys.stderr.write(
-                    f"  2. Yes, and don't ask again this session for '{command_name}' commands in {display_dir}\n"
-                )
-            else:
-                # Other tools
-                sys.stderr.write(f"  2. Yes, and don't ask again this session for '{pattern}'\n")
+        if not pattern:
+            session_option = f"Yes, and don't ask again this session for {tool_name}"
+        elif tool_name in ("edit_file", "write_file"):
+            # Outside the repo the pattern is a directory ("tmp/"), inside it a file path
+            where = "in" if pattern.endswith("/") else "to"
+            session_option = f"Yes, and don't ask again this session for edits {where} {pattern}"
+        elif tool_name == "run_shell":
+            command_name = pattern.split("@")[0]
+            display_dir = context or str(Path(".").resolve())
+            session_option = f"Yes, and don't ask again this session for '{command_name}' commands in {display_dir}"
         else:
-            sys.stderr.write(f"  2. Yes, and don't ask again this session for {tool_name}\n")
-        sys.stderr.write("  3. No, and tell me what to do differently\n")
-        sys.stderr.flush()
+            session_option = f"Yes, and don't ask again this session for '{pattern}'"
 
-        while True:
-            try:
-                # Use input() with prompt parameter to avoid terminal issues
-                # The prompt parameter ensures the prompt stays visible during editing
-                choice = input("\n\033[1;36mChoice [1-3]:\033[0m ").strip()
+        choice = self._prompt(tool_name, description, session_option)
+        if choice == "2":
+            self._grant_permission(tool_name, persistent=False, pattern=pattern)
+        outcome = {"1": "user_approved", "2": "session_granted", "3": "user_rejected"}[choice]
+        self._log(tool_name, description, outcome, pattern, context)
+        return choice != "3"
 
-                if choice == "1":
-                    # Log approval
-                    try:
-                        from patchpal.tools.audit import log_action_approved
+    def request_shell_permission(self, cmd: str, parts) -> bool:
+        """Request permission to run a shell command line.
 
-                        log_action_approved(
-                            tool_name=tool_name,
-                            description=description,
-                            approval_type="user_approved",
-                            pattern=pattern,
-                            context={"working_dir": context} if context else None,
-                        )
-                    except Exception:
-                        pass  # Don't fail if audit logging fails
-                    return True
-                elif choice == "2":
-                    # Grant session-only permission (like Claude Code)
-                    self._grant_permission(tool_name, persistent=False, pattern=pattern)
-                    # Log approval with session grant
-                    try:
-                        from patchpal.tools.audit import log_action_approved
+        Every command in it must be approved on its own, so an approved first command
+        (e.g. "python -m pytest") can't carry the rest of the line ("; git push") past
+        the prompt. Asks once, for all the commands that aren't approved yet.
 
-                        log_action_approved(
-                            tool_name=tool_name,
-                            description=description,
-                            approval_type="session_granted",
-                            pattern=pattern,
-                            context={"working_dir": context} if context else None,
-                        )
-                    except Exception:
-                        pass  # Don't fail if audit logging fails
-                    return True
-                elif choice == "3":
-                    sys.stderr.write("\n\033[1;31mOperation cancelled.\033[0m\n")
-                    sys.stderr.flush()
-                    # Log rejection
-                    try:
-                        from patchpal.tools.audit import log_action_blocked
+        Args:
+            cmd: The full command line (shown to the user)
+            parts: Its commands, from patchpal.tools.shell_tools.parse_shell_command
 
-                        log_action_blocked(
-                            tool_name=tool_name,
-                            description=description,
-                            reason="user_rejected",
-                            pattern=pattern,
-                            context={"working_dir": context} if context else None,
-                        )
-                    except Exception:
-                        pass  # Don't fail if audit logging fails
-                    return False
-                else:
-                    sys.stderr.write("Invalid choice. Please enter 1, 2, or 3.\n")
-                    sys.stderr.flush()
-            except (EOFError, KeyboardInterrupt):
-                sys.stderr.write("\n\033[1;31mOperation cancelled.\033[0m\n")
-                sys.stderr.flush()
-                return False
+        Returns:
+            True if permission granted, False otherwise
+        """
+        if not self.enabled:
+            return True
+
+        description = f"   {cmd}"
+        if not parts:
+            return self.request_permission("run_shell", description)
+
+        pending = [
+            part
+            for part in parts
+            if not (
+                part.auto_grantable
+                and self._check_existing_grant("run_shell", part.pattern, part.command)
+            )
+        ]
+        if not pending:
+            for part in parts:
+                self._log("run_shell", description, "auto_granted", part.pattern, part.working_dir)
+            return True
+
+        if len(parts) > 1:
+            # The full command is shown above, so keep this list short
+            shown = [_shorten(part.command) for part in pending[:_MAX_LISTED]]
+            if len(pending) > _MAX_LISTED:
+                shown.append(f"and {len(pending) - _MAX_LISTED} more")
+            description += "\n   Needs approval: " + ", ".join(shown)
+
+        # A command with a substitution ($(...), backticks) is asked for every time
+        grantable = [part for part in pending if part.auto_grantable]
+        session_option = None
+        if grantable:
+            names = ", ".join(dict.fromkeys(f"'{part.name}'" for part in grantable))
+            dirs = ", ".join(
+                dict.fromkeys(part.working_dir or str(Path(".").resolve()) for part in grantable)
+            )
+            session_option = f"Yes, and don't ask again this session for {names} commands in {dirs}"
+
+        choice = self._prompt("run_shell", description, session_option)
+        if choice == "2":
+            for part in grantable:
+                self._grant_permission("run_shell", persistent=False, pattern=part.pattern)
+        for part in pending:
+            if choice == "3":
+                outcome = "user_rejected"
+            elif choice == "2" and part.auto_grantable:
+                outcome = "session_granted"
+            else:
+                outcome = "user_approved"
+            self._log("run_shell", description, outcome, part.pattern, part.working_dir)
+        return choice != "3"
 
 
 def require_permission(tool_name: str, get_description, get_pattern=None):

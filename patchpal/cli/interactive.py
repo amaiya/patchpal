@@ -12,8 +12,8 @@ from prompt_toolkit.history import InMemoryHistory
 from rich.console import Console
 from rich.markdown import Markdown
 
-from patchpal.agent import create_agent, create_react_agent
-from patchpal.config import config
+from patchpal.agent import PatchPalAgent, create_agent, create_react_agent
+from patchpal.config import DEFAULT_MODEL, config
 from patchpal.tools import audit_logger, set_require_permission_for_all
 from patchpal.tools.common import reset_operation_counter
 
@@ -319,7 +319,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="PatchPal - Claude Code Clone",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
+        epilog=f"""
 Examples:
   patchpal                                    # Use default model
   patchpal --model openai/gpt-4o              # Use GPT-4o
@@ -328,7 +328,7 @@ Examples:
   PATCHPAL_MODEL=openai/gpt-4o patchpal       # Use environment variable
 
 Supported models: Any LiteLLM-supported model
-  - Anthropic: anthropic/claude-sonnet-4-5 (default), anthropic/claude-opus-4-5, etc.
+  - Anthropic: {DEFAULT_MODEL} (default), anthropic/claude-opus-4-5, etc.
   - OpenAI: openai/gpt-4o, openai/gpt-3.5-turbo, etc.
   - Ollama (local): ollama_chat/llama3.1, ollama_chat/codellama, ollama_chat/deepseek-coder, etc.
   - Others: See https://docs.litellm.ai/docs/providers
@@ -433,6 +433,18 @@ Supported models: Any LiteLLM-supported model
             litellm_kwargs=litellm_kwargs,
         )
 
+        # Use TinyAgent for small context windows (PATCHPAL_TINY_MODE forces on/off).
+        # Checked after creation so the limit reflects model detection (e.g., Bedrock ARNs).
+        from patchpal.agent.tiny import TinyAgent, should_use_tiny_agent
+
+        context_limit = getattr(getattr(agent, "context_manager", None), "context_limit", None)
+        if (
+            isinstance(agent, PatchPalAgent)
+            and isinstance(context_limit, int)
+            and should_use_tiny_agent(context_limit)
+        ):
+            agent = TinyAgent.from_agent(agent)
+
     # Get max iterations from environment variable or use default
     max_iterations = config.MAX_ITERATIONS
 
@@ -455,6 +467,19 @@ Supported models: Any LiteLLM-supported model
     print(" ║  PatchPal - AI Coding and Automation Assistant  🤖        ║")
     print(" ╚═══════════════════════════════════════════════════════════╝")
     print(f"\nUsing model: {model_id}")
+
+    # Show tiny agent indicator if active
+    from patchpal.agent.tiny import TinyAgent
+
+    if isinstance(agent, TinyAgent):
+        reason = (
+            "PATCHPAL_TINY_MODE=true"
+            if config.TINY_MODE
+            else f"context window {agent.context_manager.context_limit:,} ≤ {config.SMALL_CONTEXT_THRESHOLD:,}"
+        )
+        tool_names = ", ".join(t["function"]["name"] for t in agent._build_tools())
+        print(f"\033[1;36m🔧 Tiny agent ({reason}): handoff compaction, selective reading\033[0m")
+        print(f"\033[2m   Tools: {tool_names}\033[0m")
 
     # Show custom tools info if any were loaded
     if custom_tools_message:
@@ -717,6 +742,7 @@ Supported models: Any LiteLLM-supported model
 
                 print(f"  Messages in history: {len(agent.messages)}")
                 print(f"  System prompt: {stats['system_tokens']:,} tokens")
+                print(f"  Tools: {stats.get('tool_tokens', 0):,} tokens (estimated)")
                 print(f"  Conversation: {stats['message_tokens']:,} tokens")
                 print(f"  Output reserve: {stats['output_reserve']:,} tokens")
                 print(f"  Total: {stats['total_tokens']:,} tokens")
@@ -949,14 +975,20 @@ Supported models: Any LiteLLM-supported model
                     print("=" * 70 + "\n")
                     continue
 
-                # Clear conversation history
+                # Clear conversation history, then reload project memory (MEMORY.md is only
+                # loaded at session start, so it would otherwise be lost for the rest of the
+                # session). Re-reading also picks up any edits made during the session.
                 agent.messages = []
+                if hasattr(agent, "_load_project_memory"):
+                    agent._load_project_memory()
                 agent._last_compaction_message_count = 0
                 agent.last_prompt_tokens = None  # Reset stale token count from before clear
 
                 print("\n\033[1;32m✓ Context cleared successfully!\033[0m")
                 print("  Starting fresh with empty conversation history.")
                 print("  All previous context has been removed - ready for a new task.")
+                if agent.messages:
+                    print("  Project memory (MEMORY.md) was reloaded.")
                 print("=" * 70 + "\n")
                 continue
 
@@ -979,16 +1011,8 @@ Supported models: Any LiteLLM-supported model
                 print("=" * 70)
 
                 # Get the actual system prompt from the agent
-                from patchpal.agent.react import ReActAgent
-
-                if isinstance(agent, ReActAgent):
-                    # ReAct agent stores system prompt
-                    actual_system_prompt = agent.system_prompt
-                else:
-                    # Function calling agent - import SYSTEM_PROMPT
-                    from patchpal.agent.function_calling import SYSTEM_PROMPT
-
-                    actual_system_prompt = SYSTEM_PROMPT
+                # (TinyAgent, for example, extends the base one)
+                actual_system_prompt = agent.system_prompt
 
                 # If specific message requested, show only that message
                 if specific_msg_num is not None:

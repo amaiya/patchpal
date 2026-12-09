@@ -1,5 +1,6 @@
 """Context window management and token estimation."""
 
+import json
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Tuple
 
@@ -149,6 +150,7 @@ class ContextManager:
     MODEL_LIMITS = {
         # Anthropic Claude models
         "claude-opus-4": 200_000,
+        "claude-sonnet-5-5": 1_000_000,
         "claude-sonnet-4": 200_000,
         "claude-haiku-4": 200_000,
         "claude-3-5-sonnet": 200_000,
@@ -246,6 +248,31 @@ available when we continue, so include:
 
 Be comprehensive but concise. The goal is to continue work seamlessly without losing context."""
 
+    # Handoff compaction prompt for small context windows (see create_handoff).
+    # Adapted from "You don't need long context" (arXiv:2611.05306, Appendix G): the best
+    # compactions are briefs for the work yet to be done, not narratives of the history.
+    HANDOFF_PROMPT = """Stop work. Write only a concise handoff note; do not call tools.
+
+The conversation will be reset to the system prompt, the user's current request, and this note.
+Files and the environment persist; anything else not in this note will be lost.
+
+Record:
+1. Objective - one line describing the result the user wants. If the latest user message
+   refers to earlier discussion (e.g., "yes" or "do that"), spell out what it refers to.
+2. User instructions and preferences - constraints, decisions, and preferences the user stated.
+3. Established facts - exact paths, relevant symbols or commands, observed values, and
+   important errors/output. Separate observations from unverified ideas.
+4. Applied changes - each changed/created file, what changed, and whether it was verified.
+5. Verification - exact checks run and their outcomes.
+6. Dead ends - failed approaches that should not be repeated.
+7. Remaining plan - outstanding steps in order, the immediate next action, and the
+   condition for completion. If the request is already complete, say so.
+8. Already read - files and line ranges already read, with what they contained, so they
+   aren't re-read.
+
+If needed output was truncated or omitted, give a narrow command to retrieve it.
+Be brief: stay under {max_words} words. Do not repeat the request or this prompt."""
+
     def __init__(self, model_id: str, system_prompt: str):
         """Initialize context manager.
 
@@ -257,15 +284,94 @@ Be comprehensive but concise. The goal is to continue work seamlessly without lo
         self.system_prompt = system_prompt
         self.estimator = TokenEstimator(model_id)
         self.context_limit = self._get_context_limit()
-        # Reserve 16% of context for output (min 4K, max 32K)
-        # This ensures older models like GPT-4 (8K) get 1.28K reserve
-        # while modern models get full 32K reserve
-        self.output_reserve = min(32_000, max(4_000, int(self.context_limit * 0.16)))
+        self.output_reserve = self._compute_output_reserve(self.context_limit)
+        # Estimated tokens for tool schemas sent with each request (see set_tools)
+        self.tool_tokens = 0
+
+    @staticmethod
+    def _compute_output_reserve(context_limit: int) -> int:
+        """Reserve 16% of context for output (min 1K, max 32K).
+
+        Small windows get a proportional reserve (e.g., 8K -> ~1.3K) instead of
+        a fixed floor that would consume half the window.
+        """
+        return min(32_000, max(1_000, int(context_limit * 0.16)))
+
+    def set_tools(self, tools: List[Dict[str, Any]]) -> None:
+        """Record the tool schemas sent with each request so they count toward usage.
+
+        Tool schemas are part of every prompt but aren't in the message history,
+        so they must be estimated separately. This is approximate: providers may
+        reformat schemas and add their own tool-use instructions.
+
+        Args:
+            tools: List of tool schemas (OpenAI function-calling format)
+        """
+        self.tool_tokens = self.estimator.estimate_tokens(json.dumps(tools, default=str))
+
+    def set_context_limit(self, limit: int) -> None:
+        """Update the context limit (e.g., after detecting the underlying model).
+
+        Recomputes the output reserve so it stays consistent with the new limit.
+        Ignored if PATCHPAL_CONTEXT_LIMIT is set, so the user override always wins.
+
+        Args:
+            limit: New context window size in tokens
+        """
+        if config.CONTEXT_LIMIT:
+            try:
+                int(config.CONTEXT_LIMIT)
+                return  # Valid override in effect - don't replace it
+            except ValueError:
+                pass  # Invalid override is ignored elsewhere too
+        self.context_limit = int(limit)
+        self.output_reserve = self._compute_output_reserve(self.context_limit)
+
+    # Providers that skip the litellm lookup and use the table and fallbacks instead:
+    # - ollama, huggingface, lemonade: litellm's lookup makes a network call (local server
+    #   or huggingface.co), which could block or fail on air-gapped setups.
+    # - vllm, hosted_vllm, lm_studio, llamafile, openai_like, xinference: always self-hosted.
+    #   The window is set by the server (e.g. vLLM's --max-model-len), so litellm's limit for
+    #   the official model could be wrong. Set PATCHPAL_CONTEXT_LIMIT to match the server.
+    # openai/ is not skipped, even with OPENAI_API_BASE set: it may be a proxy serving real
+    # OpenAI models. Local model names under openai/ aren't in litellm's data, so they fall
+    # through to the table and fallbacks anyway.
+    _SKIP_LITELLM_PREFIXES = (
+        "ollama/",
+        "ollama_chat/",
+        "huggingface/",
+        "lemonade/",
+        "vllm/",
+        "hosted_vllm/",
+        "lm_studio/",
+        "llamafile/",
+        "openai_like/",
+        "xinference/",
+    )
+
+    def _get_litellm_context_limit(self) -> int | None:
+        """Get the model's input token limit from litellm's model data.
+
+        Returns:
+            The limit in tokens, or None if litellm doesn't know the model
+        """
+        if self.model_id.lower().startswith(self._SKIP_LITELLM_PREFIXES):
+            return None
+        try:
+            import litellm
+
+            max_input = litellm.get_model_info(self.model_id).get("max_input_tokens")
+        except Exception:
+            return None  # Unknown model, or litellm not available
+        if isinstance(max_input, (int, float)) and max_input > 0:
+            return int(max_input)
+        return None
 
     def _get_context_limit(self) -> int:
         """Get context limit for model.
 
-        Can be overridden with PATCHPAL_CONTEXT_LIMIT env var for testing.
+        Order: PATCHPAL_CONTEXT_LIMIT override, then litellm's model data,
+        then the MODEL_LIMITS table, then model-family fallbacks, then 128K.
 
         Returns:
             Context window size in tokens
@@ -278,8 +384,14 @@ Be comprehensive but concise. The goal is to continue work seamlessly without lo
             except ValueError:
                 pass  # Fall through to normal detection
 
+        # Prefer litellm's model data, which knows new models without a table update
+        litellm_limit = self._get_litellm_context_limit()
+        if litellm_limit:
+            return litellm_limit
+
         model_lower = self.model_id.lower()
 
+        # Fall back to the hard-coded table for models litellm doesn't know
         # Try exact matches first (longest first to match more specific models)
         # Sort keys by length descending to match "gpt-5.1" before "gpt-5"
         for key in sorted(self.MODEL_LIMITS.keys(), key=len, reverse=True):
@@ -353,7 +465,13 @@ Be comprehensive but concise. The goal is to continue work seamlessly without lo
         system_tokens = self.estimator.estimate_tokens(self.system_prompt)
         datetime_tokens = 30  # Approximate size of dynamic date/time message
         message_tokens = self.estimator.estimate_messages_tokens(messages)
-        total_tokens = system_tokens + datetime_tokens + message_tokens + self.output_reserve
+        total_tokens = (
+            system_tokens
+            + datetime_tokens
+            + self.tool_tokens
+            + message_tokens
+            + self.output_reserve
+        )
 
         # Check threshold
         usage_ratio = total_tokens / self.context_limit
@@ -373,14 +491,18 @@ Be comprehensive but concise. The goal is to continue work seamlessly without lo
         """
         # If we have actual prompt tokens from API (includes cache writes/reads), use those
         if actual_prompt_tokens is not None:
+            # Actual prompt tokens already include tool schemas - don't add them again,
+            # only split them out of the conversation count for display
             total_tokens = actual_prompt_tokens + self.output_reserve
-            # For display purposes, estimate system vs message breakdown
             system_tokens = self.estimator.estimate_tokens(self.system_prompt)
             datetime_tokens = 30
-            message_tokens = actual_prompt_tokens - system_tokens - datetime_tokens
+            message_tokens = (
+                actual_prompt_tokens - system_tokens - datetime_tokens - self.tool_tokens
+            )
 
             return {
                 "system_tokens": system_tokens + datetime_tokens,
+                "tool_tokens": self.tool_tokens,
                 "message_tokens": max(0, message_tokens),  # Ensure non-negative
                 "output_reserve": self.output_reserve,
                 "total_tokens": total_tokens,
@@ -393,10 +515,17 @@ Be comprehensive but concise. The goal is to continue work seamlessly without lo
         system_tokens = self.estimator.estimate_tokens(self.system_prompt)
         datetime_tokens = 30  # Approximate size of dynamic date/time message
         message_tokens = self.estimator.estimate_messages_tokens(messages)
-        total_tokens = system_tokens + datetime_tokens + message_tokens + self.output_reserve
+        total_tokens = (
+            system_tokens
+            + datetime_tokens
+            + self.tool_tokens
+            + message_tokens
+            + self.output_reserve
+        )
 
         return {
             "system_tokens": system_tokens + datetime_tokens,  # Include datetime in system count
+            "tool_tokens": self.tool_tokens,
             "message_tokens": message_tokens,
             "output_reserve": self.output_reserve,
             "total_tokens": total_tokens,
@@ -673,3 +802,32 @@ Be comprehensive but concise. The goal is to continue work seamlessly without lo
         }
 
         return summary_message, summary_text
+
+    def create_handoff(
+        self,
+        messages: List[Dict[str, Any]],
+        completion_func: Callable,
+        max_tokens: int,
+    ) -> str:
+        """Ask the LLM for a structured handoff note for continuing the work.
+
+        Used by handoff compaction for small context windows: the conversation is
+        replaced with the current request plus this note.
+
+        Args:
+            messages: Conversation to hand off (without the memory message)
+            completion_func: Function to call the LLM, accepting (messages, max_tokens)
+            max_tokens: Maximum tokens for the note
+
+        Returns:
+            Handoff note text
+
+        Raises:
+            Exception: If the LLM call fails or returns an empty note
+        """
+        prompt = self.HANDOFF_PROMPT.format(max_words=max(50, int(max_tokens * 0.6)))
+        response = completion_func(messages + [{"role": "user", "content": prompt}], max_tokens)
+        note = (response.choices[0].message.content or "").strip()
+        if not note:
+            raise ValueError("Empty handoff note")
+        return note

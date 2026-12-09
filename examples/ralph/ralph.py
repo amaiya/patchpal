@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from patchpal.agent import create_agent
+from patchpal.config import DEFAULT_MODEL, config
 
 
 def ralph_loop(
@@ -61,7 +62,7 @@ def ralph_loop(
 
     # Create agent
     agent = create_agent(
-        model_id=model or os.getenv("PATCHPAL_MODEL", "anthropic/claude-sonnet-4-5"),
+        model_id=model or config.MODEL,
         litellm_kwargs=litellm_kwargs,
     )
 
@@ -178,7 +179,7 @@ Related Resources:
     parser.add_argument(
         "--model",
         type=str,
-        help="Model to use (default: PATCHPAL_MODEL env var or claude-sonnet-4-5)",
+        help=f"Model to use (default: PATCHPAL_MODEL env var or {DEFAULT_MODEL})",
     )
 
     args = parser.parse_args()
