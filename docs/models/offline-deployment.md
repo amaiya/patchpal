@@ -1,23 +1,26 @@
 # Air-Gapped and Offline Environments
 
-For environments without internet access (air-gapped, offline, or restricted networks), you can disable web search and fetch tools:
+For environments without internet access (air-gapped, offline, or restricted networks), use a local model and set these environment variables:
 
 ```bash
-# Disable web tools for air-gapped environment
-export PATCHPAL_ENABLE_WEB=false
-patchpal
+# Recommended settings for air-gapped environments
+export LITELLM_OFFLINE_MODE=true      # Stop LiteLLM from fetching its model data from GitHub
+export PATCHPAL_ENABLE_WEB=false      # Remove web_search and web_fetch tools
+export PATCHPAL_CONTEXT_LIMIT=131072  # Match your server's context window (e.g., vLLM's --max-model-len)
 
-# Or combine with local vLLM for complete offline operation (recommended)
-export PATCHPAL_ENABLE_WEB=false
+# Local vLLM server
 export HOSTED_VLLM_API_BASE=http://localhost:8000
 export HOSTED_VLLM_API_KEY=token-abc123
 patchpal --model hosted_vllm/openai/gpt-oss-120b
 ```
 
-When web tools are disabled:
-- `web_search` and `web_fetch` are removed from available tools
-- With a local model, the agent won't attempt any network requests
-- Perfect for secure, isolated, or offline development environments
+What each setting does:
+
+- **`LITELLM_OFFLINE_MODE=true`**: By default, LiteLLM downloads its model price and context window data from GitHub when it's imported. Without network access, this attempt fails and LiteLLM falls back to its bundled copy, but startup is delayed and a warning is printed. This setting makes LiteLLM use the bundled copy right away. On older LiteLLM versions that don't support it, use `LITELLM_LOCAL_MODEL_COST_MAP=True` instead.
+- **`PATCHPAL_ENABLE_WEB=false`**: Removes `web_search` and `web_fetch` from the available tools.
+- **`PATCHPAL_CONTEXT_LIMIT`**: Optional, but recommended. Local servers set their own context window, which PatchPal can't detect. Without this setting, PatchPal uses its built-in table or a 128K default, which may not match your server. This lookup is done locally and never needs network access.
+
+With these settings and a local model (vLLM, Ollama, LM Studio, etc.), PatchPal makes no network requests except to your model server. Token counting uses a character-based estimate, so no tokenizer files need to be downloaded.
 
 ## Viewing Help
 ```bash
