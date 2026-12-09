@@ -4,7 +4,8 @@ For environments without internet access (air-gapped, offline, or restricted net
 
 ```bash
 # Recommended settings for air-gapped environments
-export LITELLM_OFFLINE_MODE=true      # Stop LiteLLM from fetching its model data from GitHub
+export LITELLM_LOCAL_MODEL_COST_MAP=True  # Stop LiteLLM from fetching its model data from GitHub (all versions)
+export LITELLM_OFFLINE_MODE=true      # Same, plus other LiteLLM downloads (newer LiteLLM versions only)
 export PATCHPAL_ENABLE_WEB=false      # Remove web_search and web_fetch tools
 export PATCHPAL_CONTEXT_LIMIT=131072  # Match your server's context window (e.g., vLLM's --max-model-len)
 
@@ -16,7 +17,8 @@ patchpal --model hosted_vllm/openai/gpt-oss-120b
 
 What each setting does:
 
-- **`LITELLM_OFFLINE_MODE=true`**: By default, LiteLLM downloads its model price and context window data from GitHub when it's imported. Without network access, this attempt fails and LiteLLM falls back to its bundled copy, but startup is delayed and a warning is printed. This setting makes LiteLLM use the bundled copy right away. On older LiteLLM versions that don't support it, use `LITELLM_LOCAL_MODEL_COST_MAP=True` instead.
+- **`LITELLM_LOCAL_MODEL_COST_MAP=True`**: By default, LiteLLM downloads its model price and context window data from GitHub when it's imported. Without network access, this attempt fails and LiteLLM falls back to its bundled copy, but startup can be delayed by a long time. This setting makes LiteLLM use the bundled copy right away. It works in all LiteLLM versions. In older versions (e.g., 1.76–1.79), any non-empty value turns it on, even `False`, so unset it to turn it off.
+- **`LITELLM_OFFLINE_MODE=true`**: In newer LiteLLM versions, this also stops other downloads LiteLLM makes on its own, such as tokenizers. Older versions (e.g., 1.76–1.79) don't support it and ignore it, so set both variables.
 - **`PATCHPAL_ENABLE_WEB=false`**: Removes `web_search` and `web_fetch` from the available tools.
 - **`PATCHPAL_CONTEXT_LIMIT`**: Optional, but recommended. Local servers set their own context window, which PatchPal can't detect. Without this setting, PatchPal uses its built-in table or a 128K default, which may not match your server. This lookup is done locally and never needs network access.
 
