@@ -6,16 +6,18 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.0.4 (TBD)
+## 1.0.4 (2026-12-10)
 
 ### new:
-- `verify_audit_log()` checks audit log hash chains, including rotated files.
-- `PATCHPAL_AUDIT_USER` sets the user name in the audit log.
+- N/A
 
 ### changed:
 - Audit log sessions now end with `SESSION_END`, so entries removed from the end are detected.
 - `run_shell` commands are no longer cut to 50 characters in the audit log.
 - `sleep` and `pgrep` are now approved by default in `run_shell` (commands chained after them are still checked).
+- `verify_audit_log()` checks audit log hash chains, including rotated files.
+- `PATCHPAL_AUDIT_USER` sets the user name in the audit log.
+
 
 ### fixed:
 - Fixed the audit log user being `unknown` in `patchpal-sandbox`.
