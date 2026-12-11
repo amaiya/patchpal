@@ -122,6 +122,10 @@ class PermissionManager:
             "printf",
             # Waiting
             "sleep",
+            # Conditions ([ -f x ], [[ ... ]], test -d x): they only check, never change
+            "[",
+            "[[",
+            "test",
             # Network diagnostic
             "ifconfig",
             # Disk/system info

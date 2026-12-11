@@ -441,6 +441,10 @@ def test_chained_commands_need_approval(cmd, tmp_path):
         "timeout 10 sleep 5",
         "pgrep -f pytest",
         "pgrep -a python | head -5",
+        # Conditions only check, they don't change anything
+        "[ -f x ] && echo yes || echo no",
+        "[[ -d src ]] && ls src",
+        "test -f setup.py",
         # Only whole sensitive file names ask, not names that contain them
         "cat README.environment.md",
         "ls .venv",
@@ -624,6 +628,10 @@ def test_assignments_and_time_are_skipped_for_the_pattern():
     assert _patterns("time -p pytest") == ["pytest"]
     assert _patterns("timeout -k 5 600 pytest -q") == ["pytest"]
     assert _patterns("cd src && A=1 python x.py") == ["python@src"]
+    # A value with spaces is one assignment, not a command named after its second word
+    assert _patterns("S=$(mktemp -d /tmp/x.XXXX)") == ["s=$(mktemp"]
+    assert _patterns('X="a b" pytest') == ["pytest"]
+    assert _patterns("S=$(mktemp -d x) rm y") == ["rm"]
 
 
 def test_windows_split_piece_is_never_granted(tmp_path, monkeypatch):

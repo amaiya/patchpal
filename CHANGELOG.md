@@ -6,6 +6,20 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
+## 1.0.5 (TBD)
+
+### new:
+- N/A
+
+### changed:
+- N/A
+
+
+### fixed:
+- Fixed `run_shell` approval listing part of a variable's value as a command (e.g., `-d /tmp/x)` for `S=$(mktemp -d /tmp/x)`) when the value contains spaces.
+- `[`, `[[`, and `test` are now approved by default in `run_shell` (they only check conditions; commands chained after them are still checked).
+
+
 ## 1.0.4 (2026-12-10)
 
 ### new:

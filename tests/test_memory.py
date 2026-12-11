@@ -22,6 +22,12 @@ def temp_memory_dir(tmp_path, monkeypatch):
     memory_path = memory_dir / "MEMORY.md"
     monkeypatch.setattr("patchpal.tools.common.MEMORY_FILE", memory_path)
 
+    # An empty repo root, so a real MEMORY.md (or AGENTS.md/CLAUDE.md) in this
+    # repository isn't picked up instead
+    repo_root = tmp_path / "empty_repo_root"
+    repo_root.mkdir()
+    monkeypatch.setattr("patchpal.tools.common.REPO_ROOT", repo_root)
+
     return memory_dir
 
 

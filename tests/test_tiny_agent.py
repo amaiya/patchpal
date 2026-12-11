@@ -340,10 +340,13 @@ def test_tiny_agent_truncates_large_tool_result_in_run(monkeypatch, tmp_path):
     assert "read_lines" in tool_msgs[0]["content"]  # hint to read in chunks
 
 
-def test_from_agent_converts_without_redetecting(monkeypatch):
+def test_from_agent_converts_without_redetecting(monkeypatch, tmp_path):
     """The CLI creates a PatchPalAgent first (model detection), then converts."""
     monkeypatch.setenv("PATCHPAL_CONTEXT_LIMIT", "16384")
     monkeypatch.delenv("PATCHPAL_ENABLED_TOOLS", raising=False)
+    # No project memory, so a real MEMORY.md (or AGENTS.md/CLAUDE.md) can't add messages
+    monkeypatch.setattr("patchpal.tools.common.MEMORY_FILE", tmp_path / "MEMORY.md")
+    monkeypatch.setattr("patchpal.tools.common._find_instructions_file", lambda: None)
     base = create_agent()
     base.detected_model_name = "anthropic.claude-test"
     base.prompt_caching_supported = True

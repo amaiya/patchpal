@@ -138,6 +138,15 @@ def _unquoted(segment: str) -> str:
     return segment if quote else "".join(out)
 
 
+def _value_open(text: str) -> bool:
+    """True if text ends inside quotes or an unclosed (, as in S=$(mktemp -d or X="a."""
+    quotes = "'\"" if platform.system() != "Windows" else '"'
+    unquoted = _unquoted(text)
+    if unquoted == text and any(q in text for q in quotes):
+        return True  # Unbalanced quotes (_unquoted returns the text unchanged)
+    return unquoted.count("(") > unquoted.count(")")
+
+
 def _writes_file(segment: str) -> bool:
     """True if the segment redirects output to a file (> f, >> f, &> f, 2> f, >| f).
 
@@ -541,6 +550,10 @@ def parse_shell_command(
             token = tokens[i]
             if _ASSIGNMENT.match(token):
                 assigns = True
+                # A value with spaces (S=$(mktemp -d x), X="a b") spans several tokens:
+                # skip to its end, so its words aren't taken for the command
+                while i + 1 < len(tokens) and _value_open(" ".join(tokens[: i + 1])):
+                    i += 1
             elif token == "time":
                 timed = True
                 if i + 1 < len(tokens) and tokens[i + 1] == "-p":
