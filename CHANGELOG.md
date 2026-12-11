@@ -27,7 +27,6 @@ Most recent releases are shown at the top. Each release shows:
 - Fixed `patchpal-sandbox` sessions for different repos sharing one memory and audit log folder. Each repo now uses `~/.patchpal/repos/<repo-name>/`, as it does outside the sandbox.
 - Fixed `run_shell` auto-approving read-only commands on credential files, such as `cat .env` or `cat ~/.aws/credentials`.
 - Fixed Bedrock rejecting every request ("toolResult blocks ... exceeds the number of toolUse blocks") after old tool outputs were summarized with newer LiteLLM versions.
-- Fix multi-line imports and missing constants in AgentExecutor custom tools - thanks to @bardrop (#261)
 
 
 ## 1.0.3 (2026-12-02)
