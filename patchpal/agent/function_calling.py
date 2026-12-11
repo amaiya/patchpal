@@ -1320,12 +1320,14 @@ Repository root takes priority if both exist."""
             # separate trailing system message: a system message appearing after
             # the latest turn looks like a new interruption, and models would
             # acknowledge it ("The date note doesn't change anything...").
+            # Shallow-copy each message: newer LiteLLM rewrites msg["tool_calls"] in
+            # place (objects -> dicts), which would otherwise change self.messages.
             messages = [
                 {
                     "role": "system",
                     "content": f"{self.system_prompt}\n\n{_get_current_datetime_message()}",
                 }
-            ] + self.messages
+            ] + [dict(m) for m in self.messages]
 
             # Filter images if BLOCK_IMAGES is enabled (for non-vision models or user preference)
             messages = self.image_handler.filter_images_if_blocked(messages)

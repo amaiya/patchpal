@@ -992,3 +992,29 @@ class TestAutoCompaction:
         )
         assert tool_messages[0]["tool_call_id"] == "call_1"
         assert tool_messages[0].get("name") == "read_file"
+
+    def test_prune_tool_outputs_keeps_dict_tool_calls(self):
+        """Dict tool calls (newer LiteLLM converts them in place) must survive pruning.
+
+        Dropping them while keeping their results made Bedrock reject every later request:
+        "The number of toolResult blocks ... exceeds the number of toolUse blocks".
+        """
+        manager = ContextManager("test-model", "test-system-prompt")
+        tool_call = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "run_shell", "arguments": "{}"},
+        }
+        messages = [
+            {"role": "user", "content": "Do something"},
+            {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+            {"role": "tool", "tool_call_id": "call_1", "name": "run_shell", "content": "x" * 1000},
+            {"role": "user", "content": "Continue"},
+            {"role": "user", "content": "Keep going"},
+        ]
+
+        pruned, _ = manager.prune_tool_outputs(messages, force=True)
+
+        assistant_msg = next(msg for msg in pruned if msg.get("role") == "assistant")
+        assert assistant_msg["tool_calls"] == [tool_call]
+        assert [m["tool_call_id"] for m in pruned if m.get("role") == "tool"] == ["call_1"]

@@ -739,12 +739,19 @@ Be brief: stay under {max_words} words. Do not repeat the request or this prompt
                 # Filter out tool calls with invalid names
                 valid_tool_calls = []
                 for tc in tool_calls:
-                    if hasattr(tc, "function") and hasattr(tc.function, "name"):
-                        if valid_pattern.match(tc.function.name):
-                            valid_tool_calls.append(tc)
-                        else:
-                            # Track this invalid tool call ID so we can remove its response
-                            invalid_tool_call_ids.add(tc.id)
+                    # Tool calls may be objects or dicts (newer LiteLLM converts them to
+                    # dicts in place); dropping a call but keeping its result breaks Bedrock
+                    if isinstance(tc, dict):
+                        name = (tc.get("function") or {}).get("name") or ""
+                        tc_id = tc.get("id")
+                    else:
+                        name = getattr(getattr(tc, "function", None), "name", None) or ""
+                        tc_id = getattr(tc, "id", None)
+                    if valid_pattern.match(name):
+                        valid_tool_calls.append(tc)
+                    else:
+                        # Track this invalid tool call ID so we can remove its response
+                        invalid_tool_call_ids.add(tc_id)
 
                 # If we filtered out any invalid calls, create a cleaned message
                 if len(valid_tool_calls) < len(tool_calls):
