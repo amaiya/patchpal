@@ -66,13 +66,17 @@ fully supported for non-SSO environments.
     ```
 
 !!! note "Sandbox mode"
-    When running in [sandbox mode](../usage/sandbox.md), PatchPal automatically mounts your
+    When running in [sandbox mode](usage/sandbox.md), PatchPal automatically mounts your
     host `~/.aws` directory (read-only) into the container so the SSO profile and token are
     available inside the sandbox. With `--restrict-network`, Bedrock endpoints are also added to
     the firewall allowlist when `AWS_PROFILE` is set. Refresh the SSO token on the host with
     `aws sso login --profile <name>` when it expires.
 
 ### Security & Permissions
+
+By default, PatchPal asks for your approval before write operations (e.g., `write_file`, `edit_file`) and before shell commands that are not auto-approved. Read-only operations and harmless shell commands run without prompting.
+
+Setting `PATCHPAL_REQUIRE_PERMISSION=false` turns off these approval prompts, and [autopilot mode](usage/autopilot.md) runs without them. In either case, run PatchPal in [sandbox mode](usage/sandbox.md) so the agent stays isolated from your host system.
 
 #### Maximum Security Mode
 
