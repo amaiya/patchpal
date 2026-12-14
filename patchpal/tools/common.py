@@ -12,6 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from urllib3.util.request import ACCEPT_ENCODING as _URLLIB3_ACCEPT_ENCODING
+
 from patchpal.permissions import PermissionManager
 
 try:
@@ -177,7 +179,11 @@ WEB_HEADERS = {
     "User-Agent": WEB_USER_AGENT,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    # Only advertise encodings urllib3 can actually decode. Hard-coding "br" without the
+    # brotli package installed makes servers (e.g., Cloudflare) send Brotli bytes that
+    # requests can't decompress, so web_fetch returned garbage. urllib3 includes br/zstd
+    # here only when their decoders are installed.
+    "Accept-Encoding": _URLLIB3_ACCEPT_ENCODING,
     "DNT": "1",
     "Connection": "keep-alive",
     "Upgrade-Insecure-Requests": "1",

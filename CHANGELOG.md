@@ -16,6 +16,7 @@ Most recent releases are shown at the top. Each release shows:
 
 
 ### fixed:
+- Fixed `web_fetch` returning unreadable binary for some pages (e.g., sites behind Cloudflare). It asked for Brotli compression (`br`) even when the `brotli` package wasn't installed, so it couldn't unpack the response. It now only asks for compression formats it can unpack.
 - Fixed `run_shell` approval listing part of a variable's value as a command (e.g., `-d /tmp/x)` for `S=$(mktemp -d /tmp/x)`) when the value contains spaces.
 - `[`, `[[`, and `test` are now approved by default in `run_shell` (they only check conditions; commands chained after them are still checked).
 
