@@ -57,7 +57,7 @@ $ patchpal
 PatchPal - AI coding and automation assistant
 ================================================================================
 
-Using model: anthropic/claude-sonnet-4-5
+Using model: anthropic/claude-sonnet-5-5
 🔧 Loaded 8 custom tool(s): add, subtract, multiply, divide, calculate_percentage, fahrenheit_to_celsius, celsius_to_fahrenheit, get_project_info
 ```
 

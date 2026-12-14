@@ -65,7 +65,7 @@ from patchpal.agent import create_agent
 agent = create_agent()
 
 # Or specify a model
-agent = create_agent(model_id="anthropic/claude-sonnet-4-5")
+agent = create_agent(model_id="anthropic/claude-sonnet-5-5")
 
 # Run a task
 response = agent.run("List all Python files")

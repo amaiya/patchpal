@@ -38,10 +38,10 @@ After installing PatchPal (`pip install patchpal`), use the `patchpal-sandbox` c
 patchpal-sandbox -- --model openai/gpt-5-mini
 
 # With environment file
-patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-4-5
+patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-5-5
 
 # Autopilot mode (for autonomous iterative development - see Autopilot docs)
-patchpal-sandbox --env-file .env -- autopilot --prompt "..." --model anthropic/claude-sonnet-4-5
+patchpal-sandbox --env-file .env -- autopilot --prompt "..." --model anthropic/claude-sonnet-5-5
 ```
 
 The `patchpal-sandbox` command automatically:
@@ -59,14 +59,14 @@ docker run -it --rm \
   -v $(pwd):/workspace \
   -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
   ghcr.io/amaiya/patchpal-sandbox:latest \
-  patchpal --model anthropic/claude-sonnet-4-5
+  patchpal --model anthropic/claude-sonnet-5-5
 
 # Or with Podman
 podman run -it --rm \
   -v $(pwd):/workspace \
   -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
   ghcr.io/amaiya/patchpal-sandbox:latest \
-  patchpal --model anthropic/claude-sonnet-4-5
+  patchpal --model anthropic/claude-sonnet-5-5
 
 # Specify a different model
 docker run -it --rm \

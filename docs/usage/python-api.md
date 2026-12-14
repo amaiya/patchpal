@@ -102,7 +102,7 @@ def get_weather(city: str, units: str = "celsius") -> str:
 
 # Create agent with custom tools
 agent = create_agent(
-    model_id="anthropic/claude-sonnet-4-5",
+    model_id="anthropic/claude-sonnet-5-5",
     custom_tools=[calculator, get_weather]
 )
 
@@ -191,7 +191,7 @@ See [Configuration](../configuration.md#custom-tool-selection-enabled_tools) for
 from patchpal.agent import PatchPalAgent
 
 # Create agent with custom configuration
-agent = PatchPalAgent(model_id="anthropic/claude-sonnet-4-5")
+agent = PatchPalAgent(model_id="anthropic/claude-sonnet-5-5")
 
 # Set custom max iterations for complex tasks
 response = agent.run("Refactor the entire codebase", max_iterations=200)

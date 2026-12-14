@@ -10,7 +10,7 @@ description: "Run PatchPal in an isolated Docker or Podman container with an eph
 
 ```bash
 # Interactive mode
-patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-4-5
+patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-5-5
 
 # Autopilot mode
 patchpal-sandbox --env-file .env -- autopilot --prompt-file task.md
@@ -122,10 +122,10 @@ After completing these steps, `patchpal-sandbox` should work correctly.
 
 ```bash
 # Using .env file for API keys
-patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-4-5
+patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-5-5
 
 # Passing an API key (or any env var) directly
-patchpal-sandbox -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY -- --model anthropic/claude-sonnet-4-5
+patchpal-sandbox -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY -- --model anthropic/claude-sonnet-5-5
 ```
 
 **Note**: `--env-file` accepts a single file. Use `-e KEY=VALUE` (repeatable) to pass
@@ -139,7 +139,7 @@ In interactive mode, permissions are enabled and you'll be prompted before destr
 ```bash
 # From prompt file
 patchpal-sandbox --env-file .env -- autopilot \
-  --model anthropic/claude-sonnet-4-5 \
+  --model anthropic/claude-sonnet-5-5 \
   --prompt-file task.md \
   --max-iterations 30
 
@@ -409,7 +409,7 @@ If you need to force a specific runtime, make only that runtime available on you
 
 ```bash
 # Use latest PyPI version (slower startup - requires pip install)
-patchpal-sandbox --image python:3.11-slim -- --model anthropic/claude-sonnet-4-5
+patchpal-sandbox --image python:3.11-slim -- --model anthropic/claude-sonnet-5-5
 
 # Use specific patchpal version
 patchpal-sandbox --image ghcr.io/amaiya/patchpal-sandbox:0.21.8 -- --model openai/gpt-4o
@@ -424,7 +424,7 @@ patchpal-sandbox --image ghcr.io/amaiya/patchpal-sandbox:0.21.8 -- --model opena
 patchpal-sandbox \
   -v /path/to/data:/data:ro \
   -v /path/to/output:/output \
-  -- --model anthropic/claude-sonnet-4-5
+  -- --model anthropic/claude-sonnet-5-5
 ```
 
 ### Environment Variables
@@ -439,12 +439,12 @@ patchpal-sandbox -- --model openai/gpt-4o
 
 **With `--env-file` (isolated mode):**
 ```bash
-# ONLY variables from .env file are used (better isolation)
-# Host environment variables are NOT passed
-patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-4-5
+# Provider variables (API keys, endpoints) come ONLY from the .env file
+# Host PATCHPAL_* variables are still passed through
+patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-5-5
 ```
 
-**Note**: When using `--env-file`, host environment variables are intentionally excluded for better security isolation. This prevents accidental credential leakage from your shell environment.
+**Note**: When using `--env-file`, host provider variables (`AWS_*`, `OPENAI_*`, `ANTHROPIC_*`, etc.) are intentionally excluded for better security isolation. This prevents accidental credential leakage from your shell environment. Host `PATCHPAL_*` variables are still passed through because they are configuration settings, not secrets. If the same variable is set in both places, the `.env` file value takes precedence.
 
 ### Resource Limits
 
@@ -534,7 +534,7 @@ patchpal-sandbox \
   -e HTTP_PROXY=$HTTP_PROXY \
   -e HTTPS_PROXY=$HTTPS_PROXY \
   -e NO_PROXY=$NO_PROXY \
-  -- --model anthropic/claude-sonnet-4-5
+  -- --model anthropic/claude-sonnet-5-5
 ```
 
 SSL certificates are auto-mounted when present on the host:
@@ -552,7 +552,7 @@ export SSL_CERT_FILE=/etc/pki/tls/certs/ca-bundle.crt
 # SUSE
 export SSL_CERT_FILE=/etc/ssl/ca-bundle.pem
 
-patchpal-sandbox -- --model anthropic/claude-sonnet-4-5
+patchpal-sandbox -- --model anthropic/claude-sonnet-5-5
 ```
 
 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `CURL_CA_BUNDLE` are all honored this way.
@@ -634,7 +634,7 @@ docker run -it --rm \
 ```bash
 # Phase 1: Core functionality with Claude
 patchpal-sandbox --env-file .env -- autopilot \
-  --model anthropic/claude-sonnet-4-5 \
+  --model anthropic/claude-sonnet-5-5 \
   --prompt-file phase1-core.md
 
 # Phase 2: Add tests with GPT-4o
@@ -657,7 +657,7 @@ patchpal-sandbox \
   --env-file .env \
   --memory 4g \
   -- autopilot \
-  --model anthropic/claude-sonnet-4-5 \
+  --model anthropic/claude-sonnet-5-5 \
   --prompt-file secure-task.md \
   --max-iterations 20
 ```

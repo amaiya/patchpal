@@ -78,6 +78,11 @@ By default, PatchPal asks for your approval before write operations (e.g., `writ
 
 Setting `PATCHPAL_REQUIRE_PERMISSION=false` turns off these approval prompts, and [autopilot mode](usage/autopilot.md) runs without them. In either case, run PatchPal in [sandbox mode](usage/sandbox.md) so the agent stays isolated from your host system.
 
+```bash
+# Interactive session in the sandbox with approval prompts turned off
+PATCHPAL_REQUIRE_PERMISSION=false patchpal-sandbox -- --model anthropic/claude-sonnet-5-5
+```
+
 #### Maximum Security Mode
 
 For environments requiring the highest level of security, use the `--maximum-security` CLI flag:

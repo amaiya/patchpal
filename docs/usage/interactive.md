@@ -8,7 +8,7 @@ $ patchpal
  ║  PatchPal - AI Coding and Automation Assistant 🤖    ║
  ╚═══════════════════════════════════════════════════════════╝
 
-Using model: anthropic/claude-sonnet-4-5
+Using model: anthropic/claude-sonnet-5-5
 
 Type 'exit' to quit or '/help' to see available commands.
 

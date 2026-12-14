@@ -72,7 +72,7 @@ When using cloud LLM providers (Anthropic, OpenAI, etc.), token usage directly i
 **7. Use Smaller Models for Simple Tasks**
 - Use less expensive models for routine tasks:
   ```bash
-  patchpal --model anthropic/claude-3-7-sonnet-latest  # Cheaper than claude-sonnet-4-5
+  patchpal --model anthropic/claude-3-7-sonnet-latest  # Cheaper than claude-sonnet-5-5
   patchpal --model openai/gpt-5-mini                   # Cheaper than gpt-5.2
   ```
 - Reserve premium models for complex reasoning tasks

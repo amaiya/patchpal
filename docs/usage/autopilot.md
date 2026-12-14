@@ -131,7 +131,7 @@ Process:
     """,
     completion_promise="COMPLETE",
     max_iterations=30,
-    model="anthropic/claude-sonnet-4-5"  # optional
+    model="anthropic/claude-sonnet-5-5"  # optional
 )
 
 if result:
@@ -160,11 +160,11 @@ PatchPal includes `patchpal-sandbox`, a built-in command that automatically runs
 
 ```bash
 # Interactive mode (permissions enabled)
-patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-4-5
+patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-5-5
 
 # Autopilot mode (permissions disabled automatically)
 patchpal-sandbox --env-file .env -- autopilot \
-  --model anthropic/claude-sonnet-4-5 \
+  --model anthropic/claude-sonnet-5-5 \
   --prompt-file task.md
 
 # With local Ollama model (requires --host-network)

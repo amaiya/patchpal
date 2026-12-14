@@ -31,7 +31,7 @@ PatchPal automatically manages the context window to prevent "input too long" er
 ======================================================================
 Context Window Status
 ======================================================================
-  Model: anthropic/claude-sonnet-4-5
+  Model: anthropic/claude-sonnet-5-5
   Context limit: 200,000 tokens (model default)
   Messages in history: 47
   System prompt: 735 tokens

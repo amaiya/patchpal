@@ -142,20 +142,20 @@ CORPORATE NETWORKS (Linux/WSL):
 EXAMPLES:
     # Load API keys from .env file
     ./scripts/sandbox-patchpal.sh --env-file .env -- --model openai/gpt-5.2-codex
-    ./scripts/sandbox-patchpal.sh --env-file ~/.config/patchpal/.env -- --model anthropic/claude-sonnet-4-5
+    ./scripts/sandbox-patchpal.sh --env-file ~/.config/patchpal/.env -- --model anthropic/claude-sonnet-5-5
 
     # Interactive mode with cloud LLM (network enabled by default)
     ./scripts/sandbox-patchpal.sh -- --model openai/gpt-5.2-codex
 
     # Run autopilot mode (non-interactive, permissions automatically disabled)
     ./scripts/sandbox-patchpal.sh --env-file .env -- autopilot --model openai/gpt-5.2-codex --prompt "Add error handling to auth.py" --completion-promise "COMPLETE"
-    ./scripts/sandbox-patchpal.sh -- patchpal-autopilot --model anthropic/claude-sonnet-4-5 --prompt "Fix the bug in utils.py" --completion-promise "DONE"
+    ./scripts/sandbox-patchpal.sh -- patchpal-autopilot --model anthropic/claude-sonnet-5-5 --prompt "Fix the bug in utils.py" --completion-promise "DONE"
 
     # With local model (Ollama) - requires host network to reach Ollama on localhost
     ./scripts/sandbox-patchpal.sh --host-network -- --model ollama_chat/llama3.1
 
     # With Anthropic Claude
-    ./scripts/sandbox-patchpal.sh -- --model anthropic/claude-sonnet-4-5
+    ./scripts/sandbox-patchpal.sh -- --model anthropic/claude-sonnet-5-5
 
     # Disable network for maximum isolation (not usable for any LLMs)
     ./scripts/sandbox-patchpal.sh --no-network -- --model local_only_model

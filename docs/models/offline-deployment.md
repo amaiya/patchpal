@@ -64,7 +64,7 @@ $ patchpal --require-permission-for-all
 PatchPal - AI coding and automation assistant
 ================================================================================
 
-Using model: anthropic/claude-sonnet-4-5
+Using model: anthropic/claude-sonnet-5-5
 🔒 Permission required for ALL operations (including reads)
 
 You: Read config.py and database.py

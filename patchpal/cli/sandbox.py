@@ -1067,8 +1067,9 @@ ENVIRONMENT VARIABLES:
       - SSL_CERT_FILE and REQUESTS_CA_BUNDLE (auto-mounted if paths exist)
 
     WITH --env-file (isolated mode):
-      - ONLY variables from the specified .env file are passed
-      - Host environment variables are NOT passed (better isolation)
+      - Provider variables (API keys, endpoints) come ONLY from the .env file
+      - Host provider variables are NOT passed (better isolation)
+      - Host PATCHPAL_* variables are still passed (.env file values take precedence)
       - SSL certificates still auto-mounted (for HTTPS to LLM APIs)
 
     Example .env file:
@@ -1180,11 +1181,11 @@ CORPORATE NETWORKS (Linux/WSL):
 EXAMPLES:
 
     # Interactive mode - permissions ENABLED (prompts before operations)
-    patchpal-sandbox -- --model anthropic/claude-sonnet-4-5
+    patchpal-sandbox -- --model anthropic/claude-sonnet-5-5
 
     # Interactive mode - load API keys from .env file
     patchpal-sandbox --env-file .env -- --model openai/gpt-5.2-codex
-    patchpal-sandbox --env-file ~/.config/patchpal/.env -- --model anthropic/claude-sonnet-4-5
+    patchpal-sandbox --env-file ~/.config/patchpal/.env -- --model anthropic/claude-sonnet-5-5
 
     # AutoPilot mode - permissions automatically DISABLED
     patchpal-sandbox  -- autopilot --model openai/gpt-5-mini --prompt "Add error handling to auth.py"
@@ -1203,7 +1204,7 @@ EXAMPLES:
       --allow-url https://pypi.org \
       --allow-url https://files.pythonhosted.org \
       --env-file .env \
-      -- --model anthropic/claude-sonnet-4-5
+      -- --model anthropic/claude-sonnet-5-5
 
     # Network Restrictions: Manual URLs only (no auto-detection needed)
     patchpal-sandbox --restrict-network \
@@ -1261,7 +1262,7 @@ EXAMPLES:
     patchpal-sandbox --env-file .env --shell
 
     # Debugging: Drop into shell with model pre-configured
-    patchpal-sandbox --env-file .env --shell -- --model anthropic/claude-sonnet-4-5
+    patchpal-sandbox --env-file .env --shell -- --model anthropic/claude-sonnet-5-5
     # Inside container: just run 'patchpal' (uses PATCHPAL_MODEL automatically)
 
 

@@ -83,13 +83,13 @@ from onprem.pipelines.agent import AgentExecutor
 
 # Uses pre-built image by default when sandbox=True
 executor = AgentExecutor(
-    model='anthropic/claude-sonnet-4-5',
+    model='anthropic/claude-sonnet-5-5',
     sandbox=True  # Uses ghcr.io/amaiya/patchpal-sandbox:latest
 )
 
 # Or specify custom image
 executor = AgentExecutor(
-    model='anthropic/claude-sonnet-4-5',
+    model='anthropic/claude-sonnet-5-5',
     sandbox=True,
     image='python:3.11-slim'  # Get latest from PyPI
 )

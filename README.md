@@ -41,14 +41,14 @@ docker run -it --rm \
   -v $(pwd):/workspace \
   -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
   ghcr.io/amaiya/patchpal-sandbox:latest \
-  patchpal --model anthropic/claude-sonnet-4-5
+  patchpal --model anthropic/claude-sonnet-5-5
 
 # Or with Podman
 podman run -it --rm \
   -v $(pwd):/workspace \
   -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
   ghcr.io/amaiya/patchpal-sandbox:latest \
-  patchpal --model anthropic/claude-sonnet-4-5
+  patchpal --model anthropic/claude-sonnet-5-5
 
 # Specify a different model
 docker run -it --rm \
