@@ -446,6 +446,34 @@ patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-5-5
 
 **Note**: When using `--env-file`, host provider variables (`AWS_*`, `OPENAI_*`, `ANTHROPIC_*`, etc.) are intentionally excluded for better security isolation. This prevents accidental credential leakage from your shell environment. Host `PATCHPAL_*` variables are still passed through because they are configuration settings, not secrets. If the same variable is set in both places, the `.env` file value takes precedence.
 
+### Git Commits
+
+Git is installed in the sandbox image, but your host `~/.gitconfig` is **not**
+mounted, so git has no name or email inside the container and commits fail with
+"Author identity unknown". Two ways to fix this:
+
+```bash
+# Option 1: pass your identity as environment variables (nothing is written to disk)
+patchpal-sandbox \
+  -e GIT_AUTHOR_NAME="Your Name" -e GIT_AUTHOR_EMAIL=you@example.com \
+  -e GIT_COMMITTER_NAME="Your Name" -e GIT_COMMITTER_EMAIL=you@example.com \
+  -- --model anthropic/claude-sonnet-5-5
+
+# Option 2: set it for this repo only (run inside the sandbox, or let the agent do it)
+git config user.name "Your Name"
+git config user.email you@example.com
+```
+
+Option 2 writes to the repo's `.git/config`. That file is on your host because
+the repo is mounted read-write, so the setting stays after the sandbox exits and
+applies to commits you make on the host too.
+
+To push, the sandbox needs GitHub credentials, and your host's credentials aren't
+mounted. The network itself isn't the problem: it's open by default. With
+`--restrict-network`, add `--allow-url https://github.com` to allow git
+operations. A simple approach is to let the agent commit and then push from the
+host.
+
 ### Resource Limits
 
 ```bash
