@@ -134,6 +134,26 @@ def _extract_model_from_arn(arn: str) -> str | None:
         return None
 
 
+def with_base_model(litellm_kwargs: dict | None, model_name: str | None) -> dict:
+    """Return a copy of litellm_kwargs with base_model set to the detected model.
+
+    LiteLLM uses base_model to look up what an application inference profile's
+    model supports (e.g., adaptive thinking). A base_model the user already set
+    is kept. The input dict is never modified.
+
+    Args:
+        litellm_kwargs: The agent's LiteLLM kwargs (may be None)
+        model_name: Model name detected from the ARN (e.g., anthropic.claude-opus-5-5-v1:0)
+
+    Returns:
+        New kwargs dict
+    """
+    kwargs = dict(litellm_kwargs or {})
+    if model_name and not kwargs.get("base_model"):
+        kwargs["base_model"] = model_name
+    return kwargs
+
+
 def detect_model_capabilities(
     model_id: str, litellm_kwargs: dict = None
 ) -> tuple[bool, str | None]:
@@ -207,6 +227,12 @@ def detect_model_capabilities(
             print(f"\033[2m[DEBUG] Full model_id: {model_id}\033[0m", file=sys.stderr)
             print(f"\033[2m[DEBUG] Extracted ARN: {arn}\033[0m", file=sys.stderr)
             print(f"\033[2m[DEBUG] Result from AWS API: {detected_model}\033[0m", file=sys.stderr)
+
+    # Tell LiteLLM which model the ARN runs. Without it, LiteLLM can't tell from the ARN
+    # whether the model supports adaptive thinking, so it sends a fixed thinking budget,
+    # which newer models (e.g., Claude Opus 5.5) reject. This also keeps the test call
+    # below from failing for that reason and marking caching unsupported.
+    litellm_kwargs = with_base_model(litellm_kwargs, detected_model)
 
     try:
         # Try with Anthropic-style cache_control AND tools (matches real usage)

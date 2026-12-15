@@ -762,6 +762,13 @@ class PatchPalAgent:
                 if self.detected_model_name:
                     print(f"\033[2m✓ Detected model: {self.detected_model_name}\033[0m", flush=True)
 
+                    # Pass the detected model to LiteLLM on every call (see with_base_model)
+                    from patchpal.agent.bedrock_profile_utils import with_base_model
+
+                    self.litellm_kwargs = with_base_model(
+                        self.litellm_kwargs, self.detected_model_name
+                    )
+
                     # Update context limit based on detected model
                     try:
                         model_info = litellm.get_model_info(f"bedrock/{self.detected_model_name}")

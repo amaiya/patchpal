@@ -21,6 +21,8 @@ Most recent releases are shown at the top. Each release shows:
 - Fixed `run_shell` approval listing part of a variable's value as a command (e.g., `-d /tmp/x)` for `S=$(mktemp -d /tmp/x)`) when the value contains spaces.
 - `[`, `[[`, and `test` are now approved by default in `run_shell` (they only check conditions; commands chained after them are still checked).
 - Fixed compaction sending tool calls and tool results in a request without tools, which each provider handled differently. Bedrock printed a "neutralizing orphaned tool blocks" warning, and local servers depended on their chat template. Compaction now sends them as plain text, so the summary includes tool output on every provider. The conversation history kept by the agent is unchanged.
+- Fixed Anthropic extended thinking turning off after the first tool call when streaming (the default): thinking blocks weren't collected from the stream, so LiteLLM removed the `thinking` setting on later requests. Streamed thinking blocks (including redacted and signature-only blocks) are now kept with their signatures and sent back with tool results.
+- Fixed Bedrock application inference profiles (ARNs) failing with reasoning enabled on newer models such as Claude Opus 5.5 ("thinking.type.enabled is not supported"). PatchPal already detected the profile's model, but only used it for the context limit and cost; it now also passes it to LiteLLM as `base_model`, so LiteLLM sends the thinking settings the model supports. This also fixes prompt caching being reported as unsupported when that test call failed for this reason. A `base_model` set in `litellm_kwargs` is kept.
 
 
 ## 1.0.4 (2026-12-10)
