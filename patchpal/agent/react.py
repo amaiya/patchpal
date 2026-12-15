@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import litellm
 
+from patchpal.agent.usage import UsageCallback, is_openai_model_id, report_usage
 from patchpal.cli.streaming import stream_completion
 from patchpal.config import config
 from patchpal.context import ContextManager
@@ -67,6 +68,7 @@ class ReActAgent:
         enabled_tools: Optional[List[str]] = None,
         litellm_kwargs: Optional[Dict[str, Any]] = None,
         custom_instructions: str = "",
+        on_usage: Optional[UsageCallback] = None,
     ):
         """Initialize ReAct agent.
 
@@ -76,10 +78,13 @@ class ReActAgent:
             enabled_tools: Optional list of tool names to enable (whitelist)
             litellm_kwargs: Optional dict of extra parameters for litellm.completion()
             custom_instructions: Optional custom instructions to prepend to system prompt
+            on_usage: Optional callback called once per LLM call with a usage dict
+                     (see patchpal.agent.create_agent for the fields)
         """
         self.model_id = model_id
         self.litellm_kwargs = litellm_kwargs or {}
         self.messages = []
+        self.on_usage = on_usage
 
         # Token and cost tracking
         self.total_llm_calls = 0
@@ -447,6 +452,16 @@ The information above is from {name} ({info["location_note"]}) and persists acro
                 cost = self._calculate_cost(response)
                 self.cumulative_cost += cost
 
+                report_usage(
+                    self.on_usage,
+                    response,
+                    kind="turn",
+                    call_index=self.total_llm_calls,
+                    model=self.model_id,
+                    cost=cost,
+                    openai_model=is_openai_model_id(self.model_id),
+                )
+
             except Exception as e:
                 return f"Error calling model: {e}"
 
@@ -624,6 +639,7 @@ def create_react_agent(
     enabled_tools: Optional[List[str]] = None,
     litellm_kwargs: Optional[Dict[str, Any]] = None,
     custom_instructions: str = "",
+    on_usage: Optional[UsageCallback] = None,
 ) -> ReActAgent:
     """Create and return a ReAct agent.
 
@@ -636,6 +652,8 @@ def create_react_agent(
         enabled_tools: Optional list of tool names to enable (whitelist)
         litellm_kwargs: Optional dict of extra parameters for litellm.completion()
         custom_instructions: Optional custom instructions to prepend to system prompt
+        on_usage: Optional callback called once per LLM call with a usage dict
+                 (see patchpal.agent.create_agent for the fields)
 
     Returns:
         A configured ReActAgent instance
@@ -665,4 +683,5 @@ def create_react_agent(
         enabled_tools=enabled_tools,
         litellm_kwargs=litellm_kwargs,
         custom_instructions=custom_instructions,
+        on_usage=on_usage,
     )

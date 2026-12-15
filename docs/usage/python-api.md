@@ -215,6 +215,44 @@ print(f"Cumulative output tokens: {agent.cumulative_output_tokens:,}")
 print(f"Total tokens: {agent.cumulative_input_tokens + agent.cumulative_output_tokens:,}")
 ```
 
+## Per-Call Usage Hook (`on_usage`)
+
+The cumulative counters above only give totals. To see each LLM call as it happens, pass `on_usage`. It's called once per model call, including the calls compaction makes:
+
+```python
+import json
+from patchpal.agent import create_agent
+
+agent = create_agent(on_usage=lambda u: print(json.dumps(u), flush=True))
+agent.run("Summarize this repo")
+# {"kind": "turn", "call_index": 1, "model": "anthropic/claude-sonnet-5-5", "prompt_tokens": 5210,
+#  "completion_tokens": 120, "cache_read_tokens": 4800, "cache_creation_tokens": 300, "cost": 0.0042}
+```
+
+Each record is a plain dict, so `json.dumps` works on it directly:
+
+| Field | Meaning |
+|-------|---------|
+| `kind` | `"turn"` (main agent loop) or `"compaction"` (context compaction) |
+| `call_index` | 1-based call number (same as `agent.total_llm_calls` after this call) |
+| `model` | Model id |
+| `prompt_tokens` | Input tokens, **including** cached tokens |
+| `completion_tokens` | Output tokens |
+| `cache_read_tokens` | Anthropic/Bedrock `cache_read_input_tokens`, or OpenAI `prompt_tokens_details.cached_tokens` |
+| `cache_creation_tokens` | Anthropic/Bedrock `cache_creation_input_tokens` (0 for other providers) |
+| `cost` | Cost of this call in dollars (0.0 if unknown) |
+
+Missing values are `0`. For Anthropic and Bedrock, `prompt_tokens` already includes cache reads and writes, and for OpenAI it includes `cached_tokens`. So uncached input is `prompt_tokens - cache_read_tokens - cache_creation_tokens`.
+
+Some uses:
+
+- **Find expensive calls:** see which call cost the most, when the cache stopped hitting, and how the prompt grows turn by turn.
+- **Measure compaction:** `kind="compaction"` records show what compaction costs, so you can tune `PATCHPAL_COMPACT_THRESHOLD` based on data.
+- **Monitor long runs:** log to a file or metrics system, show progress, or watch spend against a budget while `agent.run()` is still going.
+- **Billing and attribution:** tag each call's cost to the right user or task.
+
+The hook belongs to one agent. A global LiteLLM callback, by contrast, can't tell two agents in the same process apart, and it also catches LiteLLM calls your app makes itself. `create_tiny_agent()` and `create_react_agent()` accept `on_usage` too. If the hook raises an exception, PatchPal prints a warning to stderr and the run continues.
+
 ## Use Cases
 
 - **Interactive debugging**: Use in Jupyter notebooks for hands-on debugging with agent assistance

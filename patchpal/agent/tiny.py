@@ -68,6 +68,7 @@ class TinyAgent(PatchPalAgent):
         custom_tools: Optional[List[Callable]] = None,
         enabled_tools: Optional[List[str]] = None,
         litellm_kwargs: Optional[Dict[str, Any]] = None,
+        on_usage: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         """Initialize the tiny agent.
 
@@ -77,6 +78,8 @@ class TinyAgent(PatchPalAgent):
             enabled_tools: Optional list of tool names to enable. Defaults to a minimal set
                           (plus web tools if enabled) unless PATCHPAL_ENABLED_TOOLS is set.
             litellm_kwargs: Optional dict of extra parameters to pass to litellm.completion()
+            on_usage: Optional callback called once per LLM call with a usage dict
+                     (see patchpal.agent.create_agent for the fields)
         """
         import os
 
@@ -90,6 +93,7 @@ class TinyAgent(PatchPalAgent):
             custom_tools=custom_tools,
             enabled_tools=enabled_tools,
             litellm_kwargs=litellm_kwargs,
+            on_usage=on_usage,
         )
 
         # The context limit may change after model detection (application inference
@@ -483,6 +487,7 @@ def create_tiny_agent(
     custom_tools: Optional[List[Callable]] = None,
     enabled_tools: Optional[List[str]] = None,
     litellm_kwargs: Optional[Dict[str, Any]] = None,
+    on_usage: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> TinyAgent:
     """Create and return a TinyAgent (for small context windows).
 
@@ -491,6 +496,8 @@ def create_tiny_agent(
         custom_tools: Optional list of Python functions to use as custom tools
         enabled_tools: Optional list of tool names to enable (defaults to a minimal set)
         litellm_kwargs: Optional dict of extra parameters to pass to litellm.completion()
+        on_usage: Optional callback called once per LLM call with a usage dict
+                 (see patchpal.agent.create_agent for the fields)
 
     Returns:
         A TinyAgent instance
@@ -500,6 +507,7 @@ def create_tiny_agent(
         custom_tools=custom_tools,
         enabled_tools=enabled_tools,
         litellm_kwargs=litellm_kwargs,
+        on_usage=on_usage,
     )
 
 

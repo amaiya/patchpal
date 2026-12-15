@@ -12,6 +12,7 @@ import litellm
 from rich.console import Console
 from rich.markdown import Markdown
 
+from patchpal.agent.usage import UsageCallback, report_usage
 from patchpal.cli.streaming import stream_completion
 from patchpal.config import DEFAULT_MODEL, config
 from patchpal.context import ContextManager
@@ -540,6 +541,7 @@ class PatchPalAgent:
         custom_tools: Optional[List[Callable]] = None,
         enabled_tools: Optional[List[str]] = None,
         litellm_kwargs: Optional[Dict[str, Any]] = None,
+        on_usage: Optional[UsageCallback] = None,
     ):
         """Initialize the agent.
 
@@ -551,7 +553,12 @@ class PatchPalAgent:
                           PATCHPAL_ENABLED_TOOLS environment variable.
             litellm_kwargs: Optional dict of extra parameters to pass to litellm.completion()
                           (e.g., {"reasoning_effort": "high"} for reasoning models)
+            on_usage: Optional callback called once per LLM call with a usage dict
+                     (see create_agent for the fields). Errors in it are printed, not raised.
         """
+        # Per-call usage hook (None = disabled)
+        self.on_usage = on_usage
+
         # Store custom tools
         self.custom_tools = custom_tools or []
         self.custom_tool_funcs = {func.__name__: func for func in self.custom_tools}
@@ -865,10 +872,31 @@ Repository root takes priority if both exist."""
             **self.litellm_kwargs,
         )
 
-        # Track token usage from compaction call
+        # Track token usage and cost from compaction call
+        self._record_usage(response, kind="compaction")
+
+        return response
+
+    def _record_usage(self, response, kind: str) -> Optional[int]:
+        """Count one LLM call's tokens and cost, and report it to on_usage if set.
+
+        Args:
+            response: LiteLLM response
+            kind: "turn" for main-loop calls, "compaction" for compaction calls
+
+        Returns:
+            The call's prompt_tokens for main-loop calls (used for reactive context
+            management), or None if unavailable or for compaction calls
+        """
         self.total_llm_calls += 1
+        last_prompt_tokens = None
         if hasattr(response, "usage") and response.usage:
             if hasattr(response.usage, "prompt_tokens"):
+                # LiteLLM already includes cache operations in prompt_tokens for Anthropic/Bedrock
+                # (see litellm/llms/anthropic/chat/transformation.py)
+                if kind == "turn":
+                    last_prompt_tokens = response.usage.prompt_tokens
+                    self.last_prompt_tokens = last_prompt_tokens  # Store for /status command
                 self.cumulative_input_tokens += response.usage.prompt_tokens
             if hasattr(response.usage, "completion_tokens"):
                 self.cumulative_output_tokens += response.usage.completion_tokens
@@ -884,6 +912,21 @@ Repository root takes priority if both exist."""
             ):
                 self.cumulative_cache_read_tokens += response.usage.cache_read_input_tokens
 
+            # Per-call cache instrumentation (main loop only): logs this call's
+            # write/read split so cache behavior can be confirmed with data.
+            # Zero overhead unless PATCHPAL_DEBUG_CACHE=true.
+            if kind == "turn" and os.environ.get("PATCHPAL_DEBUG_CACHE") == "true":
+                _call_writes = getattr(response.usage, "cache_creation_input_tokens", 0) or 0
+                _call_reads = getattr(response.usage, "cache_read_input_tokens", 0) or 0
+                _call_prompt = getattr(response.usage, "prompt_tokens", 0) or 0
+                _denom = _call_writes + _call_reads
+                _hit = (_call_reads / _denom * 100) if _denom else 0.0
+                print(
+                    f"[CACHE DEBUG] call #{self.total_llm_calls}: "
+                    f"prompt={_call_prompt} write={_call_writes} "
+                    f"read={_call_reads} this-call-hit={_hit:.1f}%"
+                )
+
             # Track OpenAI cache tokens (prompt_tokens_details.cached_tokens)
             # Only track for OpenAI models to avoid LiteLLM cross-contamination
             if self._is_openai_model() and hasattr(response.usage, "prompt_tokens_details"):
@@ -891,10 +934,20 @@ Repository root takes priority if both exist."""
                 if hasattr(prompt_details, "cached_tokens") and prompt_details.cached_tokens:
                     self.cumulative_openai_cached_tokens += prompt_details.cached_tokens
 
-        # Track cost from compaction call
-        self._calculate_cost(response)
+        # Track cost from this LLM call
+        cost = self._calculate_cost(response)
 
-        return response
+        report_usage(
+            getattr(self, "on_usage", None),
+            response,
+            kind=kind,
+            call_index=self.total_llm_calls,
+            model=self.model_id,
+            cost=cost,
+            openai_model=self._is_openai_model(),
+        )
+
+        return last_prompt_tokens
 
     def _perform_auto_compaction(self):
         """Perform automatic context window compaction.
@@ -1372,62 +1425,9 @@ Repository root takes priority if both exist."""
                 else:
                     response = make_completion_call(stream=False)
 
-                # Track token usage from this LLM call
-                self.total_llm_calls += 1
-                last_prompt_tokens = None  # Track for reactive context management
-                if hasattr(response, "usage") and response.usage:
-                    if hasattr(response.usage, "prompt_tokens"):
-                        # LiteLLM already includes cache operations in prompt_tokens for Anthropic/Bedrock
-                        # (see litellm/llms/anthropic/chat/transformation.py)
-                        last_prompt_tokens = response.usage.prompt_tokens
-                        self.last_prompt_tokens = last_prompt_tokens  # Store for /status command
-                        self.cumulative_input_tokens += response.usage.prompt_tokens
-                    if hasattr(response.usage, "completion_tokens"):
-                        self.cumulative_output_tokens += response.usage.completion_tokens
-                    # Track cache statistics (Anthropic/Bedrock prompt caching)
-                    if (
-                        hasattr(response.usage, "cache_creation_input_tokens")
-                        and response.usage.cache_creation_input_tokens
-                    ):
-                        self.cumulative_cache_creation_tokens += (
-                            response.usage.cache_creation_input_tokens
-                        )
-                    if (
-                        hasattr(response.usage, "cache_read_input_tokens")
-                        and response.usage.cache_read_input_tokens
-                    ):
-                        self.cumulative_cache_read_tokens += response.usage.cache_read_input_tokens
-
-                    # Per-call cache instrumentation (Tier 2 #6): logs this call's
-                    # write/read split so the suffix-rewrite / datetime-breakpoint
-                    # hypotheses can be confirmed with data instead of inference.
-                    # Zero overhead unless PATCHPAL_DEBUG_CACHE=true.
-                    if os.environ.get("PATCHPAL_DEBUG_CACHE") == "true":
-                        _call_writes = (
-                            getattr(response.usage, "cache_creation_input_tokens", 0) or 0
-                        )
-                        _call_reads = getattr(response.usage, "cache_read_input_tokens", 0) or 0
-                        _call_prompt = getattr(response.usage, "prompt_tokens", 0) or 0
-                        _denom = _call_writes + _call_reads
-                        _hit = (_call_reads / _denom * 100) if _denom else 0.0
-                        print(
-                            f"[CACHE DEBUG] call #{self.total_llm_calls}: "
-                            f"prompt={_call_prompt} write={_call_writes} "
-                            f"read={_call_reads} this-call-hit={_hit:.1f}%"
-                        )
-
-                    # Track OpenAI cache tokens (prompt_tokens_details.cached_tokens)
-                    # Only track for OpenAI models to avoid LiteLLM cross-contamination
-                    if self._is_openai_model() and hasattr(response.usage, "prompt_tokens_details"):
-                        prompt_details = response.usage.prompt_tokens_details
-                        if (
-                            hasattr(prompt_details, "cached_tokens")
-                            and prompt_details.cached_tokens
-                        ):
-                            self.cumulative_openai_cached_tokens += prompt_details.cached_tokens
-
-                # Track cost from this LLM call
-                self._calculate_cost(response)
+                # Track token usage and cost from this LLM call
+                # (last_prompt_tokens is used for reactive context management)
+                last_prompt_tokens = self._record_usage(response, kind="turn")
 
             except Exception as e:
                 # Clean up any pending images before returning error
@@ -2045,6 +2045,7 @@ def create_agent(
     custom_tools: Optional[List[Callable]] = None,
     enabled_tools: Optional[List[str]] = None,
     litellm_kwargs: Optional[Dict[str, Any]] = None,
+    on_usage: Optional[UsageCallback] = None,
 ) -> PatchPalAgent:
     """Create and return a PatchPal agent.
 
@@ -2059,6 +2060,16 @@ def create_agent(
                       Example: ["read_file", "edit_file", "run_shell"]
         litellm_kwargs: Optional dict of extra parameters to pass to litellm.completion()
                        (e.g., {"reasoning_effort": "high"} for reasoning models)
+        on_usage: Optional callback called once per LLM call (main loop and compaction)
+                 with a JSON-serializable dict:
+                 kind ("turn" or "compaction"), call_index (1-based, same as
+                 total_llm_calls), model, prompt_tokens, completion_tokens,
+                 cache_read_tokens, cache_creation_tokens, and cost (0.0 if unknown).
+                 Missing values are 0. prompt_tokens already includes cached tokens
+                 (cache reads and writes for Anthropic/Bedrock, cached_tokens for
+                 OpenAI), so uncached input is
+                 prompt_tokens - cache_read_tokens - cache_creation_tokens.
+                 Exceptions raised by the callback are printed to stderr and ignored.
 
     Returns:
         A configured PatchPalAgent instance
@@ -2086,6 +2097,10 @@ def create_agent(
             model_id="ollama_chat/gpt-oss:120b",
             litellm_kwargs={"reasoning_effort": "high"}
         )
+
+        # Log each LLM call's usage as a JSON line
+        import json
+        agent = create_agent(on_usage=lambda u: print(json.dumps(u), flush=True))
     """
     # Reset session todos for new session
     from patchpal.tools import reset_session_todos
@@ -2097,4 +2112,5 @@ def create_agent(
         custom_tools=custom_tools,
         enabled_tools=enabled_tools,
         litellm_kwargs=litellm_kwargs,
+        on_usage=on_usage,
     )

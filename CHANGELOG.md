@@ -9,7 +9,7 @@ Most recent releases are shown at the top. Each release shows:
 ## 1.0.5 (TBD)
 
 ### new:
-- N/A
+- New `on_usage` option for `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. You pass a function, and it's called once per LLM call (including compaction) with that call's tokens, cache reads and writes, and cost. You can use it to log or monitor usage while a run is in progress, to see what compaction costs, or to bill each call to the right user or task. Unlike a global LiteLLM callback, it only reports the calls made by that agent. See the Python SDK docs.
 
 ### changed:
 - N/A
