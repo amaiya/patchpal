@@ -30,6 +30,13 @@ except ImportError:
     PYMUPDF_AVAILABLE = False
 
 try:
+    import pypdf  # noqa: F401
+
+    PYPDF_AVAILABLE = True
+except ImportError:
+    PYPDF_AVAILABLE = False
+
+try:
     import docx  # noqa: F401
 
     PYTHON_DOCX_AVAILABLE = True
@@ -1340,6 +1347,8 @@ def _check_path(path: str, must_exist: bool = True) -> Path:
 def extract_text_from_pdf(content: bytes, source: str = "document") -> str:
     """Extract text from PDF content.
 
+    Uses PyMuPDF if installed (optional: pip install "patchpal[pdf]"), otherwise pypdf.
+
     Args:
         content: PDF file content as bytes
         source: Source description (for error messages)
@@ -1348,24 +1357,33 @@ def extract_text_from_pdf(content: bytes, source: str = "document") -> str:
         Extracted text content
 
     Raises:
-        ValueError: If pymupdf is not available
+        ValueError: If no PDF library is available or extraction fails
     """
-    if not PYMUPDF_AVAILABLE:
-        raise ValueError(
-            "PDF extraction not available - pymupdf not installed\n"
-            "Install with: pip install pymupdf"
-        )
+    if PYMUPDF_AVAILABLE:
+        try:
+            pdf_document = pymupdf.open(stream=content, filetype="pdf")
+            text_parts = []
+            for page_num in range(pdf_document.page_count):
+                page = pdf_document[page_num]
+                text_parts.append(page.get_text())
+            pdf_document.close()
+            return "\n".join(text_parts)
+        except Exception as e:
+            raise ValueError(f"PDF extraction failed: {e}\nSource: {source}")
 
-    try:
-        pdf_document = pymupdf.open(stream=content, filetype="pdf")
-        text_parts = []
-        for page_num in range(pdf_document.page_count):
-            page = pdf_document[page_num]
-            text_parts.append(page.get_text())
-        pdf_document.close()
-        return "\n".join(text_parts)
-    except Exception as e:
-        raise ValueError(f"PDF extraction failed: {e}\nSource: {source}")
+    if PYPDF_AVAILABLE:
+        try:
+            import io
+
+            reader = pypdf.PdfReader(io.BytesIO(content))
+            return "\n".join(page.extract_text() or "" for page in reader.pages)
+        except Exception as e:
+            raise ValueError(f"PDF extraction failed: {e}\nSource: {source}")
+
+    raise ValueError(
+        "PDF extraction not available - no PDF library installed\n"
+        "Install with: pip install pypdf cryptography"
+    )
 
 
 def extract_text_from_docx(content: bytes, source: str = "document") -> str:

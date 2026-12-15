@@ -12,7 +12,7 @@ Most recent releases are shown at the top. Each release shows:
 - New `on_usage` option for `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. You pass a function, and it's called once per LLM call (including compaction) with that call's tokens, cache reads and writes, and cost. You can use it to log or monitor usage while a run is in progress, to see what compaction costs, or to bill each call to the right user or task. Unlike a global LiteLLM callback, it only reports the calls made by that agent. See the Python SDK docs.
 
 ### changed:
-- N/A
+- PDF support no longer installs PyMuPDF, which is licensed under AGPL-3.0. `read_file` and `web_fetch` now read PDFs with pypdf (BSD-licensed), and `cryptography` is installed so encrypted PDFs that open without a password still work. To keep using PyMuPDF, which handles complex layouts better, install `pip install "patchpal[pdf]"`. It's used automatically when installed. Upgrading doesn't remove PyMuPDF if you already have it, so run `pip uninstall pymupdf` if you need an install without AGPL code.
 
 
 ### fixed:

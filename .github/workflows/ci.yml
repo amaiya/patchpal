@@ -60,9 +60,16 @@ jobs:
           cache: 'pip'
 
       - name: Install dependencies
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,mcp]"
+          # Ubuntu tests the default install (pypdf); Windows adds the optional
+          # PyMuPDF extra so both PDF backends run in CI
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            pip install -e ".[dev,mcp,pdf]"
+          else
+            pip install -e ".[dev,mcp]"
+          fi
 
       - name: Run tests
         run: pytest -v --tb=short --cov=patchpal --cov-report=xml --cov-report=term

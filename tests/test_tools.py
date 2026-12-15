@@ -244,19 +244,20 @@ def test_read_file_pptx(temp_repo):
 
 
 def test_read_file_pdf_missing_library(temp_repo, monkeypatch):
-    """Test reading PDF when pymupdf is not available."""
+    """Test reading PDF when no PDF library (PyMuPDF or pypdf) is available."""
     from patchpal.tools import read_file
 
     # Create a fake PDF file
     pdf_path = temp_repo / "test.pdf"
     pdf_path.write_bytes(b"%PDF-1.4\nfake pdf content")
 
-    # Mock pymupdf as unavailable
+    # Mock both PDF libraries as unavailable
     import patchpal.tools.common
 
     monkeypatch.setattr(patchpal.tools.common, "PYMUPDF_AVAILABLE", False)
+    monkeypatch.setattr(patchpal.tools.common, "PYPDF_AVAILABLE", False)
 
-    with pytest.raises(ValueError, match="pymupdf not installed"):
+    with pytest.raises(ValueError, match="no PDF library installed"):
         read_file("test.pdf")
 
 
@@ -1874,15 +1875,16 @@ def test_web_fetch_pdf_extraction(monkeypatch):
     assert "Second Line" in result
 
 
-def test_web_fetch_pdf_without_pymupdf(monkeypatch):
-    """Test PDF fetching when PyMuPDF is not available."""
+def test_web_fetch_pdf_without_pdf_library(monkeypatch):
+    """Test PDF fetching when no PDF library (PyMuPDF or pypdf) is available."""
     from unittest.mock import Mock
 
     from patchpal.tools import web_fetch
     from patchpal.tools.web_tools import get_url_tracker
 
-    # Mock PyMuPDF as unavailable in common module (where it's now checked)
+    # Mock both PDF libraries as unavailable in common module (where they're checked)
     monkeypatch.setattr("patchpal.tools.common.PYMUPDF_AVAILABLE", False)
+    monkeypatch.setattr("patchpal.tools.common.PYPDF_AVAILABLE", False)
 
     # Mock PDF content
     pdf_content = b"%PDF-1.4\n%fake pdf content"
@@ -1912,5 +1914,51 @@ def test_web_fetch_pdf_without_pymupdf(monkeypatch):
     get_url_tracker().add_urls_from_text("https://example.com/test.pdf")
 
     result = web_fetch("https://example.com/test.pdf")
-    # Should return error message when PyMuPDF is not available
-    assert "PDF extraction not available" in result or "pymupdf not installed" in result
+    # Should return error message when no PDF library is available
+    assert "PDF extraction not available" in result
+    assert "no PDF library installed" in result
+
+
+# --- PDF extraction with pypdf (default install, without the [pdf] extra) ---
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def pypdf_only(monkeypatch):
+    """Use pypdf even if PyMuPDF is installed (pypdf is a required dependency)."""
+    import patchpal.tools.common
+
+    assert patchpal.tools.common.PYPDF_AVAILABLE, "pypdf is a required dependency"
+    monkeypatch.setattr(patchpal.tools.common, "PYMUPDF_AVAILABLE", False)
+
+
+def test_read_file_pdf_pypdf(temp_repo, pypdf_only):
+    """read_file extracts PDF text with pypdf."""
+    from patchpal.tools import read_file
+
+    (temp_repo / "sample.pdf").write_bytes((FIXTURES / "sample.pdf").read_bytes())
+    content = read_file("sample.pdf")
+    assert "Hello from PDF" in content
+    assert "Page two text" in content
+
+
+def test_read_file_aes_encrypted_pdf_pypdf(temp_repo, pypdf_only):
+    """An AES-encrypted PDF that opens without a password reads with pypdf.
+
+    pypdf needs the cryptography package for AES; without it this raises DependencyError.
+    """
+    from patchpal.tools import read_file
+
+    (temp_repo / "aes.pdf").write_bytes((FIXTURES / "aes_encrypted.pdf").read_bytes())
+    content = read_file("aes.pdf")
+    assert "Hello from PDF" in content
+
+
+def test_read_file_corrupt_pdf_pypdf(temp_repo, pypdf_only):
+    """A corrupt PDF gives the normal extraction error with pypdf."""
+    from patchpal.tools import read_file
+
+    (temp_repo / "bad.pdf").write_bytes(b"%PDF-1.4\nnot really a pdf")
+    with pytest.raises(ValueError, match="PDF extraction failed"):
+        read_file("bad.pdf")
