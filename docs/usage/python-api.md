@@ -185,6 +185,40 @@ tools enabled.
 
 See [Configuration](../configuration.md#custom-tool-selection-enabled_tools) for the complete list and CLI usage via `PATCHPAL_ENABLED_TOOLS` environment variable.
 
+## Custom System Prompt
+
+To replace the whole system prompt, subclass the agent and override `_build_system_prompt()`. This is useful for a custom-tools-only agent, since the built-in prompt describes the built-in tools:
+
+```python
+from patchpal.agent import PatchPalAgent
+
+MY_PROMPT = """You are a calculator assistant.
+Use the my_calculator tool for all arithmetic and answer with just the result."""
+
+class CalculatorAgent(PatchPalAgent):
+    def _build_system_prompt(self) -> str:
+        return MY_PROMPT
+
+agent = CalculatorAgent(enabled_tools=[], custom_tools=[my_calculator])
+```
+
+With `TinyAgent`, the override replaces its small-context prompt section too (the reading guidance). TinyAgent's tool output limits and handoff compaction still apply. To mention the context-window size in your prompt, read it from the context manager once it exists:
+
+```python
+from patchpal.agent import TinyAgent
+
+class TinyCalculatorAgent(TinyAgent):
+    def _build_system_prompt(self) -> str:
+        if not hasattr(self, "context_manager"):
+            return MY_PROMPT  # Called again once the context manager exists
+        limit = self.context_manager.context_limit
+        return f"{MY_PROMPT}\n\nYour context window is {limit:,} tokens; keep tool output short."
+
+agent = TinyCalculatorAgent(enabled_tools=[], custom_tools=[my_calculator])
+```
+
+**Note:** The current date is still added to the system prompt on each call, and a `MEMORY.md` (or `AGENTS.md`/`CLAUDE.md`) in the working directory is still loaded as a separate message. To replace only the base prompt file instead, set `PATCHPAL_SYSTEM_PROMPT` (see [Configuration](../configuration.md#custom-system-prompt)).
+
 ## Advanced Usage
 
 ```python
