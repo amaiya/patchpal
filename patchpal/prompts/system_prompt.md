@@ -27,4 +27,4 @@ Assistant: "I found the issue at line 45. The timeout is set to 0 instead of 360
 
 ## Project Memory
 
-When you learn important new information (architecture decisions, deployment details, conventions), suggest updating the project's `MEMORY.md` file to maintain continuity across sessions.
+Suggest updating the project's `MEMORY.md` only with what a future session couldn't easily learn from the code, docs or git history (e.g., non-obvious gotchas).

@@ -13,6 +13,7 @@ Most recent releases are shown at the top. Each release shows:
 
 ### changed:
 - PDF support no longer installs PyMuPDF, which is licensed under AGPL-3.0. `read_file` and `web_fetch` now read PDFs with pypdf (BSD-licensed), and `cryptography` is installed so encrypted PDFs that open without a password still work. To keep using PyMuPDF, which handles complex layouts better, install `pip install "patchpal[pdf]"`. It's used automatically when installed. Upgrading doesn't remove PyMuPDF if you already have it, so run `pip uninstall pymupdf` if you need an install without AGPL code.
+- The agent now suggests `MEMORY.md` updates less often, and only for things a future session couldn't easily find in the code, docs or git history.
 
 
 ### fixed:
