@@ -352,6 +352,93 @@ def _repair_tool_arguments(arguments: Any) -> str:
     return "{}"
 
 
+def _tool_call_text(tool_call: Any) -> str:
+    """Render a stored tool call (LiteLLM object or dict) as one line of text."""
+    fn = getattr(tool_call, "function", None)
+    if fn is None and isinstance(tool_call, dict):
+        fn = tool_call.get("function") or {}
+    if isinstance(fn, dict):
+        name, args = fn.get("name"), fn.get("arguments")
+    else:
+        name, args = getattr(fn, "name", None), getattr(fn, "arguments", None)
+    return f"[Tool call] {name or 'unknown_tool'}({args or ''})"
+
+
+def _content_to_text(content: Any) -> str:
+    """Return message content as text; non-text blocks (e.g., images) become a placeholder."""
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text") or ""))
+            else:
+                parts.append("[non-text content omitted]")
+        return "\n".join(p for p in parts if p)
+    return "" if content is None else str(content)
+
+
+def _tool_blocks_to_text(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Rewrite tool calls and tool results as plain text for a request sent without tools.
+
+    Compaction calls don't send ``tools=``, and providers treat tool blocks without it
+    differently (LiteLLM rewrites them to text with a warning for Bedrock, adds a dummy
+    tool for Anthropic, and passes them through unchanged for OpenAI-compatible servers,
+    whose chat templates vary). Converting here gives every provider the same input.
+
+    - Assistant messages with tool calls become text-only assistant messages: their
+      text plus one "[Tool call] name(arguments)" line per call.
+    - Tool results become user messages: "[Tool result: name]" plus the result text.
+      Non-text blocks such as images are replaced with a placeholder.
+    - A converted tool result is merged into an adjacent user message, so user and
+      assistant roles keep alternating (some local chat templates require this).
+
+    Converted messages keep only role and content, like LiteLLM's Bedrock rewrite.
+    Other messages are passed through unchanged. The input is never modified.
+
+    Args:
+        messages: Messages for the request (without the system prompt)
+
+    Returns:
+        New message list with no tool blocks
+    """
+    result: List[Dict[str, Any]] = []
+    prev_converted = False  # Whether result[-1] is a user message made from a tool result
+
+    for msg in messages:
+        role = msg.get("role")
+
+        if role == "assistant" and msg.get("tool_calls"):
+            lines = [_content_to_text(msg.get("content")).strip()]
+            lines += [_tool_call_text(tc) for tc in msg["tool_calls"]]
+            result.append({"role": "assistant", "content": "\n".join(x for x in lines if x)})
+            prev_converted = False
+            continue
+
+        converted = role == "tool"
+        if converted:
+            label = f"[Tool result: {msg.get('name') or 'tool'}]"
+            text = _content_to_text(msg.get("content"))
+            msg = {"role": "user", "content": f"{label}\n{text}" if text else label}
+
+        prev = result[-1] if result else None
+        if (
+            prev is not None
+            and role in ("tool", "user")
+            and prev.get("role") == "user"
+            and (converted or prev_converted)
+            and isinstance(prev.get("content"), str)
+            and isinstance(msg.get("content"), str)
+        ):
+            result[-1] = {"role": "user", "content": f"{prev['content']}\n\n{msg['content']}"}
+            prev_converted = True
+            continue
+
+        result.append(msg)
+        prev_converted = converted
+
+    return result
+
+
 def _apply_prompt_caching(messages: List[Dict[str, Any]], model_id: str) -> List[Dict[str, Any]]:
     """Apply prompt caching markers to messages following OpenCode's strategy.
 
@@ -859,8 +946,9 @@ Repository root takes priority if both exist."""
         Returns:
             LiteLLM response
         """
-        # Prepare messages with system prompt
-        messages = [{"role": "system", "content": self.system_prompt}] + msgs
+        # Prepare messages with system prompt. No tools are sent, so tool calls and
+        # results are converted to plain text (see _tool_blocks_to_text)
+        messages = [{"role": "system", "content": self.system_prompt}] + _tool_blocks_to_text(msgs)
         # Apply prompt caching for supported models
         messages = _apply_prompt_caching(messages, self.model_id)
 
