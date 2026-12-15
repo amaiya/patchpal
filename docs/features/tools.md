@@ -400,7 +400,7 @@ browser_close()
 ```
 
 > **Tip:** If the target site uses a corporate/self-signed certificate, make sure
-> the CA is trusted first (see [TLS / Certificate Handling](#tls--certificate-handling-corporate-proxies--self-signed-certs) above), otherwise navigation will fail with `net::ERR_CERT_AUTHORITY_INVALID`.
+> the CA is trusted first (see [TLS / Certificate Handling](#tls-certificate-handling-corporate-proxies-self-signed-certs) above), otherwise navigation will fail with `net::ERR_CERT_AUTHORITY_INVALID`.
 
 ### Security Features
 

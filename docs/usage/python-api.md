@@ -183,7 +183,7 @@ tools enabled.
 
 **Note:** The `grep` and `find` tools are disabled by default (not included in the agent's tool list) but can be enabled via `enabled_tools`. They're useful for lightweight read-only agents that need search and navigation without `run_shell` access or expensive code parsing (`get_repo_map`).
 
-See [Configuration](../configuration.md#custom-tool-selection-enabled_tools) for the complete list and CLI usage via `PATCHPAL_ENABLED_TOOLS` environment variable.
+See [Configuration](../configuration.md#limiting-available-tools-enabled_tools) for the complete list and CLI usage via `PATCHPAL_ENABLED_TOOLS` environment variable.
 
 ## Custom System Prompt
 
