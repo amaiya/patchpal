@@ -65,6 +65,142 @@ class ImageHandler:
 
         return None
 
+    @staticmethod
+    def parse_multimodal_data(
+        result_str: str,
+    ) -> Optional[Tuple[str, List[Dict[str, str]]]]:
+        """Parse MULTIMODAL_DATA format (text plus several images) from tool results.
+
+        Produced by read_file(include_images=True) for documents.
+
+        Args:
+            result_str: Result string that may contain MULTIMODAL_DATA format
+
+        Returns:
+            Tuple of (text, images) where each image is a dict with mime, data and label,
+            or None if the string isn't valid MULTIMODAL_DATA
+        """
+        from patchpal.tools.document_images import MULTIMODAL_PREFIX
+
+        if not result_str.startswith(MULTIMODAL_PREFIX):
+            return None
+        try:
+            import json
+
+            payload = json.loads(result_str[len(MULTIMODAL_PREFIX) :])
+            text = str(payload.get("text", ""))
+            images = [
+                img
+                for img in payload.get("images", [])
+                if isinstance(img, dict) and img.get("mime") and img.get("data")
+            ]
+        except (ValueError, AttributeError, TypeError):
+            return None
+        return text, images
+
+    @staticmethod
+    def multimodal_text_only(result_str: str) -> Optional[str]:
+        """Return the text part of a MULTIMODAL_DATA result, for agents without image support.
+
+        Args:
+            result_str: Tool result string
+
+        Returns:
+            Text with a note about the omitted images, or None if not MULTIMODAL_DATA
+        """
+        parsed = ImageHandler.parse_multimodal_data(result_str)
+        if parsed is None:
+            return None
+        text, images = parsed
+        return f"[Note: {len(images)} image(s) omitted - images aren't supported in this mode.]\n\n{text}"
+
+    def add_multimodal_tool_result(
+        self,
+        messages: List[Dict[str, Any]],
+        tool_call_id: str,
+        tool_name: str,
+        text: str,
+        images: List[Dict[str, str]],
+    ) -> None:
+        """Add a tool result containing text and several images.
+
+        Anthropic-style providers get one multimodal tool result with each image preceded
+        by its label. OpenAI gets the text as the tool result and the images as pending
+        images, injected as a user message (subject to the pending image limits).
+
+        Args:
+            messages: Message list to append to
+            tool_call_id: ID of the tool call
+            tool_name: Name of the tool
+            text: Text content of the result
+            images: Images as dicts with mime, data and (optional) label
+        """
+        labels = [img.get("label") or f"image {i}" for i, img in enumerate(images, 1)]
+
+        if self.is_openai_model():
+            attached = []
+            for img, label in zip(images, labels):
+                if len(self._pending_images) >= self.max_pending_images:
+                    break
+                pending_mb = sum(len(i["data"]) for i in self._pending_images) / (1024 * 1024)
+                if pending_mb + len(img["data"]) / (1024 * 1024) > self.max_pending_size_mb:
+                    break
+                self._pending_images.append({"mime": img["mime"], "data": img["data"]})
+                attached.append(label)
+
+            summary = f"\n\n[{len(attached)} image(s) attached in the next message, in order: "
+            summary += "; ".join(attached) + "]"
+            if len(attached) < len(images):
+                summary += (
+                    f"\n[{len(images) - len(attached)} image(s) not attached (pending image "
+                    f"limit reached). Request fewer pages at a time.]"
+                )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tool_call_id,
+                    "name": tool_name,
+                    "content": text + summary,
+                }
+            )
+            print(
+                f"\033[2m   → Document loaded with {len(attached)} image(s), "
+                f"will inject as user message for OpenAI\033[0m"
+            )
+            return
+
+        content: List[Dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": text
+                + "\n\n[Images attached below, in order: "
+                + "; ".join(f"{i}) {label}" for i, label in enumerate(labels, 1))
+                + "]",
+            }
+        ]
+        # No separate label block per image: Anthropic's prompt cache looks back only 20
+        # blocks from a breakpoint for the previous request's entry, so a 10-image result
+        # with interleaved labels (21 blocks) could miss the cached conversation
+        for img in images:
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{img['mime']};base64,{img['data']}"},
+                }
+            )
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "name": tool_name,
+                "content": content,
+            }
+        )
+        print(
+            f"\033[2m   → Document loaded with {len(images)} image(s), "
+            f"formatted as multimodal content\033[0m"
+        )
+
     def add_image_tool_result(
         self,
         messages: List[Dict[str, Any]],

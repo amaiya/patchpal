@@ -255,6 +255,7 @@ def test_read_file_pdf_missing_library(temp_repo, monkeypatch):
     import patchpal.tools.common
 
     monkeypatch.setattr(patchpal.tools.common, "PYMUPDF_AVAILABLE", False)
+    monkeypatch.setattr(patchpal.tools.common, "PYPDFIUM2_AVAILABLE", False)
     monkeypatch.setattr(patchpal.tools.common, "PYPDF_AVAILABLE", False)
 
     with pytest.raises(ValueError, match="no PDF library installed"):
@@ -1884,6 +1885,7 @@ def test_web_fetch_pdf_without_pdf_library(monkeypatch):
 
     # Mock both PDF libraries as unavailable in common module (where they're checked)
     monkeypatch.setattr("patchpal.tools.common.PYMUPDF_AVAILABLE", False)
+    monkeypatch.setattr("patchpal.tools.common.PYPDFIUM2_AVAILABLE", False)
     monkeypatch.setattr("patchpal.tools.common.PYPDF_AVAILABLE", False)
 
     # Mock PDF content
@@ -1926,11 +1928,12 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 @pytest.fixture
 def pypdf_only(monkeypatch):
-    """Use pypdf even if PyMuPDF is installed (pypdf is a required dependency)."""
+    """Use pypdf even if PyMuPDF or pypdfium2 is installed (pypdf is a required dependency)."""
     import patchpal.tools.common
 
     assert patchpal.tools.common.PYPDF_AVAILABLE, "pypdf is a required dependency"
     monkeypatch.setattr(patchpal.tools.common, "PYMUPDF_AVAILABLE", False)
+    monkeypatch.setattr(patchpal.tools.common, "PYPDFIUM2_AVAILABLE", False)
 
 
 def test_read_file_pdf_pypdf(temp_repo, pypdf_only):

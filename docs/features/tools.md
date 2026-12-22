@@ -33,7 +33,25 @@ Read contents of files anywhere on the system (repository files, logs, configs).
     - Prevents API errors from non-vision models (gpt-3.5-turbo, claude-instant, local models)
     - Also useful for privacy compliance (prevent image data from being sent to LLM)
   - **Recommendation**: Use compressed images for faster processing (1-2MB optimal)
+- **Documents (PDF, DOCX, PPTX)** are returned as text by default. Text extraction drops images, so if a document has images, the result starts with a note listing the pages that have them and how to view them.
+  - **`pages`**: read only some pages or slides of a PDF or PPTX, e.g. `read_file("report.pdf", pages="3-5")` or `pages="2,7"`
+  - **`include_images=True`**: also send the document's images to a vision model, for figures, charts, and scanned pages. Example: `read_file("report.pdf", include_images=True, pages="4")`
+    - **PDF**: if a PDF renderer is installed, each page is rendered whole, which also captures charts drawn as vector graphics. Otherwise the embedded images are extracted with pypdf. When `pages` isn't given, PatchPal picks the pages that have images or vector figures (with a renderer). The check is a heuristic, so pass `pages` to render any page it misses.
+    - **PPTX**: the pictures on each slide
+    - **DOCX**: all embedded images (`pages` doesn't apply, since DOCX has no fixed pages)
+    - Images are downscaled to at most 1568px, and tiny images (icons, bullets) and duplicates (e.g. a logo on every page) are skipped.
+    - At most 10 images are returned per call (`PATCHPAL_MAX_DOC_IMAGES`). The note says which pages were left out, so they can be requested next. Each image uses roughly 1,000–1,500 tokens, so use `pages` with long documents.
+    - Images aren't sent when `PATCHPAL_BLOCK_IMAGES=true`, or in ReAct mode, which has no image support. In those cases only the text is returned.
 - Text file limit: 500KB by default (configurable with `PATCHPAL_MAX_FILE_SIZE`)
+- **PDF libraries**: PatchPal uses the first of these that's installed:
+
+    | Library | Install | License | Notes |
+    |---|---|---|---|
+    | PyMuPDF | `pip install "patchpal[pdf]"` | AGPL-3.0 | Best text extraction for complex layouts; renders pages |
+    | pypdfium2 | `pip install "patchpal[pdfium]"` | Apache-2.0 / BSD-3-Clause | Google's PDFium engine (native binaries); fast, good text extraction; renders pages |
+    | pypdf | Installed by default | BSD-3-Clause | Pure Python, installs anywhere; can't render pages |
+
+    If you can't use AGPL code, pypdfium2 gives you page rendering without it.
 - For larger files, use `read_lines` for targeted access
 
 ### read_lines
@@ -554,6 +572,7 @@ Search for files by glob pattern.
 - `PATCHPAL_MAX_FILE_SIZE` - Maximum file size for text files in read_file (default: 500KB)
 - `PATCHPAL_MAX_IMAGE_SIZE` - Maximum image file size for read_file (default: 10MB)
 - `PATCHPAL_BLOCK_IMAGES` - Block images from being sent to LLM (default: false)
+- `PATCHPAL_MAX_DOC_IMAGES` - Maximum images returned by `read_file(include_images=True)` for a document (default: 10)
 - `PATCHPAL_ENABLE_WEB` - Enable/disable web tools (web_search, web_fetch, and browser_* tools) (default: true)
 - `PATCHPAL_ALLOW_SUDO` - Allow sudo/su commands (default: false)
 - `PATCHPAL_MINIMAL_TOOLS` - Use minimal tools mode: 5 core tools, or 7 with web tools (default: false)

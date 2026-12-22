@@ -861,9 +861,19 @@ Repository root takes priority if both exist."""
             if msg.get("role") == "tool" and msg.get("content"):
                 content = msg["content"]
 
-                # Skip multimodal content containing images - they should not be pruned
-                # Images bypass normal truncation limits for vision model analysis
+                # Multimodal content containing images: keep the images (they bypass normal
+                # truncation limits for vision analysis) but truncate large text blocks, such
+                # as the text of a document read with include_images
                 if self.image_handler.should_skip_pruning(content):
+                    new_blocks = []
+                    for block in content:
+                        is_text = isinstance(block, dict) and block.get("type") == "text"
+                        text = block.get("text") if is_text else None
+                        if text and len(text) > max_chars:
+                            pruned_chars += len(text) - max_chars
+                            block = {**block, "text": text[:max_chars] + truncation_message}
+                        new_blocks.append(block)
+                    msg["content"] = new_blocks
                     continue
 
                 content_size = len(str(content))
@@ -1965,9 +1975,27 @@ Repository root takes priority if both exist."""
                     # Check if result contains an image (IMAGE_DATA format)
                     # Images bypass truncation and are formatted as multimodal content
                     image_data = self.image_handler.parse_image_data(result_str)
+                    multimodal_data = (
+                        None if image_data else self.image_handler.parse_multimodal_data(result_str)
+                    )
                     is_image_result = False
 
-                    if image_data:
+                    if multimodal_data:
+                        # Document text plus images (read_file with include_images)
+                        doc_text, doc_images = multimodal_data
+                        _, max_output_chars = self._tool_output_limits()
+                        if len(doc_text) > max_output_chars:
+                            doc_text = (
+                                doc_text[:max_output_chars]
+                                + f"\n\n... text truncated to {max_output_chars:,} characters "
+                                f"(was {len(doc_text):,}). Use the pages parameter to read "
+                                f"specific pages ...\n"
+                            )
+                        self.image_handler.add_multimodal_tool_result(
+                            self.messages, tool_call.id, tool_name, doc_text, doc_images
+                        )
+                        is_image_result = True
+                    elif image_data:
                         # Handle image result based on provider
                         mime, b64_data = image_data
                         if self.image_handler.is_openai_model():

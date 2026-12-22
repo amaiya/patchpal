@@ -1089,6 +1089,10 @@ Supported models: Any LiteLLM-supported model
                                     print(f"    tool_use_id: {tool_id}")
                                     print(f"    content: {result_content}")
                                     print()
+                                elif block_type == "image_url":
+                                    url = (block.get("image_url") or {}).get("url", "")
+                                    print(f"  [image] {url.split(';', 1)[0]} ({len(url):,} chars)")
+                                    print()
                                 else:
                                     print(f"  [{block_type}]")
                                     print(f"  {block}")

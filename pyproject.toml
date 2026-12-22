@@ -58,6 +58,11 @@ pdf = [
     # Optional, AGPL-3.0 licensed: used instead of pypdf for PDF text extraction if installed
     "pymupdf>=1.23.0",
 ]
+pdfium = [
+    # Optional, Apache-2.0/BSD-3-Clause licensed (native PDFium binaries): used instead of
+    # pypdf if installed and PyMuPDF isn't. Renders whole PDF pages for read_file(include_images)
+    "pypdfium2>=4.8.0",
+]
 docs = [
     "mkdocs>=1.5.0,<2.0",  # Pin to 1.x (Material for MkDocs incompatible with 2.0)
     "mkdocs-material>=9.5.0",

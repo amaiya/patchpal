@@ -30,6 +30,16 @@ except ImportError:
     PYMUPDF_AVAILABLE = False
 
 try:
+    # Optional (Apache-2.0/BSD-3-Clause): PDFium bindings, used instead of pypdf if installed.
+    # OSError: the wheel imported but its native PDFium library failed to load.
+    import pypdfium2  # noqa: F401
+    import pypdfium2.raw  # noqa: F401
+
+    PYPDFIUM2_AVAILABLE = True
+except (ImportError, OSError):
+    PYPDFIUM2_AVAILABLE = False
+
+try:
     import pypdf  # noqa: F401
 
     PYPDF_AVAILABLE = True
@@ -1344,10 +1354,35 @@ def _check_path(path: str, must_exist: bool = True) -> Path:
 # Document text extraction functions (shared by web_fetch and read_file)
 
 
+def pdf_backend() -> Optional[str]:
+    """Return the PDF library to use: "pymupdf", "pdfium", "pypdf", or None if none installed.
+
+    Preference order: PyMuPDF (optional, AGPL-3.0), pypdfium2 (optional, Apache-2.0/BSD),
+    then pypdf (pure Python, a core dependency).
+    """
+    if PYMUPDF_AVAILABLE:
+        return "pymupdf"
+    if PYPDFIUM2_AVAILABLE:
+        return "pdfium"
+    if PYPDF_AVAILABLE:
+        return "pypdf"
+    return None
+
+
+def pdfium_page_text(page) -> str:
+    """Extract the text of a pypdfium2 page (PDFium uses CRLF line endings)."""
+    textpage = page.get_textpage()
+    try:
+        return textpage.get_text_range().replace("\r\n", "\n").replace("\r", "\n")
+    finally:
+        textpage.close()
+
+
 def extract_text_from_pdf(content: bytes, source: str = "document") -> str:
     """Extract text from PDF content.
 
-    Uses PyMuPDF if installed (optional: pip install "patchpal[pdf]"), otherwise pypdf.
+    Uses PyMuPDF if installed (optional: pip install "patchpal[pdf]"), otherwise pypdfium2
+    if installed (optional: pip install "patchpal[pdfium]"), otherwise pypdf.
 
     Args:
         content: PDF file content as bytes
@@ -1359,7 +1394,9 @@ def extract_text_from_pdf(content: bytes, source: str = "document") -> str:
     Raises:
         ValueError: If no PDF library is available or extraction fails
     """
-    if PYMUPDF_AVAILABLE:
+    backend = pdf_backend()
+
+    if backend == "pymupdf":
         try:
             pdf_document = pymupdf.open(stream=content, filetype="pdf")
             text_parts = []
@@ -1371,7 +1408,17 @@ def extract_text_from_pdf(content: bytes, source: str = "document") -> str:
         except Exception as e:
             raise ValueError(f"PDF extraction failed: {e}\nSource: {source}")
 
-    if PYPDF_AVAILABLE:
+    if backend == "pdfium":
+        try:
+            pdf_document = pypdfium2.PdfDocument(content)
+            try:
+                return "\n".join(pdfium_page_text(page) for page in pdf_document)
+            finally:
+                pdf_document.close()
+        except Exception as e:
+            raise ValueError(f"PDF extraction failed: {e}\nSource: {source}")
+
+    if backend == "pypdf":
         try:
             import io
 

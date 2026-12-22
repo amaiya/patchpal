@@ -6,17 +6,25 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.0.5 (TBD)
+## 1.1.0 (TBD)
 
 ### new:
 - New `on_usage` option for `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. You pass a function, and it's called once per LLM call (including compaction) with that call's tokens, cache reads and writes, and cost. You can use it to log or monitor usage while a run is in progress, to see what compaction costs, or to bill each call to the right user or task. Unlike a global LiteLLM callback, it only reports the calls made by that agent. See the Python SDK docs.
+- `read_file` can now show a vision model the images in PDF, DOCX and PPTX files, such as figures, charts and scanned pages. Before, they were dropped when the text was extracted. Use `include_images=true` to get them, and the new `pages` option (e.g. `"3"`, `"2-5"`) to read only some pages or slides. If a PDF renderer (PyMuPDF or pypdfium2) is installed, PDF pages are rendered whole, which also captures charts drawn as vector graphics. When no pages are given, PatchPal picks the pages that have images or vector figures. Otherwise the embedded images are extracted. Each call returns at most 10 images (`PATCHPAL_MAX_DOC_IMAGES`). Images are skipped when `PATCHPAL_BLOCK_IMAGES=true` and in ReAct mode.
+- PDFs can now be read with pypdfium2, which wraps PDFium, the PDF engine in Chrome. It's licensed under Apache-2.0 or BSD-3-Clause, extracts text faster and usually more accurately than pypdf, and can render pages without the AGPL license that comes with PyMuPDF. Install it with `pip install "patchpal[pdfium]"`. `read_file` and `web_fetch` use the first library that's installed, in this order: PyMuPDF, then pypdfium2, then pypdf.
 
 ### changed:
+- Reading a PDF, DOCX or PPTX that contains images now starts with a note listing the pages with images or figures and how to view them.
 - PDF support no longer installs PyMuPDF, which is licensed under AGPL-3.0. `read_file` and `web_fetch` now read PDFs with pypdf (BSD-licensed), and `cryptography` is installed so encrypted PDFs that open without a password still work. To keep using PyMuPDF, which handles complex layouts better, install `pip install "patchpal[pdf]"`. It's used automatically when installed. Upgrading doesn't remove PyMuPDF if you already have it, so run `pip uninstall pymupdf` if you need an install without AGPL code.
 - The agent now suggests `MEMORY.md` updates less often, and only for things a future session couldn't easily find in the code, docs or git history.
 
 
 ### fixed:
+- Fixed pruning of old image results (from `read_file` on an image or a document with `include_images`). Summaries could contain the raw message structure, and the reported savings counted the base64 image data, e.g. "saved ~354,000 tokens" when about 26,000 were freed. Pruning now summarizes only the text, notes how many images were removed, and reports the real savings.
+- Fixed TinyAgent writing the base64 data of image results into the history file it saves before compaction. The agent is told it can search that file for lost details, and a search could return lines hundreds of kilobytes long. The file now has only the text, with a placeholder for each image.
+- When the context is full, emergency pruning now shortens the text of results that contain images and keeps the images. Before, it skipped those results entirely.
+- The message details view no longer prints the base64 data of images.
+- Fixed ReAct mode putting the raw base64 data of an image read with `read_file` into the conversation. It now says that images aren't supported in ReAct mode.
 - Fixed `web_fetch` returning unreadable binary for some pages (e.g., sites behind Cloudflare). It asked for Brotli compression (`br`) even when the `brotli` package wasn't installed, so it couldn't unpack the response. It now only asks for compression formats it can unpack.
 - Fixed `run_shell` approval listing part of a variable's value as a command (e.g., `-d /tmp/x)` for `S=$(mktemp -d /tmp/x)`) when the value contains spaces.
 - `[`, `[[`, and `test` are now approved by default in `run_shell` (they only check conditions; commands chained after them are still checked).

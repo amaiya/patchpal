@@ -600,6 +600,14 @@ The information above is from {name} ({info["location_note"]}) and persists acro
 
             # Apply output limits
             result_str = str(tool_result)
+
+            # ReAct has no image support: keep only the text of document results
+            text_only = self.image_handler.multimodal_text_only(result_str)
+            if text_only is not None:
+                result_str = text_only
+            elif self.image_handler.parse_image_data(result_str):
+                result_str = "[Image not shown - images aren't supported in ReAct mode.]"
+
             lines = result_str.split("\n")
             total_lines = len(lines)
 

@@ -63,6 +63,7 @@ The agent reads this file at session start to understand your project context.
 - `openai/`-prefixed OpenAI-compatible servers: images are injected as a user message.
 - Ollama: needs `OLLAMA_CONTEXT_LENGTH` set to the same value as `PATCHPAL_CONTEXT_LIMIT`.
 - vLLM needs `--tool-call-parser` and `--enable-auto-tool-choice`.
+- Never `str()` message content: tool and user messages can be lists with base64 image blocks (multi-MB, e.g. `read_file(include_images=True)` on a document). Use `_content_to_text()` (function_calling.py) for text and `estimate_message_tokens()` for sizes. This bug was found in pruning, the TinyAgent handoff file, and the CLI message view.
 
 ## Dev Workflow & Conventions
 - Setup: `pip install -e ".[dev]"` (extras: `mcp`, `browser`, `docs`), or `bash scripts/setup-dev.sh`; then `pre-commit install`.

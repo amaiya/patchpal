@@ -151,6 +151,11 @@ export PATCHPAL_MAX_IMAGE_SIZE=10485760      # Maximum image file size in bytes 
                                              # Applies to: PNG, JPG, GIF, BMP, WEBP (not SVG)
                                              # Images are formatted as multimodal content, bypassing tool output limits
                                              # Vision APIs resize images automatically, so 1-2MB is optimal
+export PATCHPAL_MAX_DOC_IMAGES=10            # Maximum images per read_file(include_images=True) call on a
+                                             # PDF/DOCX/PPTX (default: 10). Each image is ~1,000-1,500 tokens.
+                                             # With Anthropic models, keep it at 18 or below: larger results
+                                             # can exceed the prompt cache's 20-block lookback and cause a
+                                             # cache miss on the cached conversation
 export PATCHPAL_MAX_TOOL_OUTPUT_LINES=2000   # Maximum lines per tool output (default: 2000)
                                              # Prevents any single tool from dominating context
 export PATCHPAL_MAX_TOOL_OUTPUT_CHARS=100000 # Maximum characters per tool output (default: 100K)

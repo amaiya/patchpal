@@ -117,6 +117,11 @@ class Config:
         return int(os.getenv("PATCHPAL_MAX_IMAGE_SIZE", str(10 * 1024 * 1024)))
 
     @property
+    def MAX_DOC_IMAGES(self) -> int:
+        """Maximum images returned by one read_file(include_images=True) call (default: 10)."""
+        return int(os.getenv("PATCHPAL_MAX_DOC_IMAGES", "10"))
+
+    @property
     def BLOCK_IMAGES(self) -> bool:
         """Block images from being sent to LLM (default: false).
 

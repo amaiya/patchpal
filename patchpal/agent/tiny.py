@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from patchpal.agent.function_calling import PatchPalAgent
+from patchpal.agent.function_calling import PatchPalAgent, _content_to_text
 from patchpal.config import DEFAULT_MODEL, config
 
 # Tools used when enabled_tools isn't given (same set as PATCHPAL_MINIMAL_TOOLS)
@@ -301,7 +301,9 @@ class TinyAgent(PatchPalAgent):
                 lines.append(f"## {role}\n")
                 content = msg.get("content")
                 if content:
-                    lines.append(str(content) + "\n")
+                    # Text only: str() of multimodal content would write base64 image data
+                    # into the file the agent is told to grep/read_lines for lost details
+                    lines.append(_content_to_text(content) + "\n")
                 for tc in msg.get("tool_calls") or []:
                     fn = getattr(tc, "function", None)
                     if fn is None and isinstance(tc, dict):

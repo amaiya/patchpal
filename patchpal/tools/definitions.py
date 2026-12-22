@@ -50,14 +50,22 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read the contents of a file. Can read files anywhere on the system (repository files, system configs like /etc/fstab, logs, etc.) for automation and debugging. Supports text files, images (PNG, JPG, GIF, etc.), and documents (PDF, DOCX, PPTX) with automatic format detection. Images are returned as base64 data URLs for vision model analysis. Sensitive files (.env, credentials) are blocked for safety.",
+            "description": "Read the contents of a file. Can read files anywhere on the system (repository files, system configs like /etc/fstab, logs, etc.) for automation and debugging. Supports text files, images (PNG, JPG, GIF, etc.), and documents (PDF, DOCX, PPTX) with automatic format detection. Images are returned as base64 data URLs for vision model analysis. Documents are returned as text; use include_images to also see their figures, charts or scanned pages, and pages to read only part of a PDF/PPTX. Sensitive files (.env, credentials) are blocked for safety.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
                         "description": "Path to the file - can be relative to repository root or an absolute path (e.g., /etc/fstab, /var/log/app.log)",
-                    }
+                    },
+                    "include_images": {
+                        "type": "boolean",
+                        "description": "PDF/DOCX/PPTX only: also return the document's images (or rendered PDF pages) for visual analysis. Default false. Combine with pages to limit cost.",
+                    },
+                    "pages": {
+                        "type": "string",
+                        "description": "PDF/PPTX only: pages or slides to read, e.g. '3', '1-3' or '2,5,7-9'. Default: all.",
+                    },
                 },
                 "required": ["path"],
             },

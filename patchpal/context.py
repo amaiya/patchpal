@@ -700,6 +700,24 @@ Be brief: stay under {max_words} words. Do not repeat the request or this prompt
             if any(idx == i for idx, _, _ in prune_candidates):
                 pruned_msg = msg.copy()
                 original_content = pruned_msg.get("content", "")
+                original_tokens = self.estimator.estimate_message_tokens(msg)
+
+                # Multimodal results (images, documents read with include_images): prune the
+                # text only. str() of the block list would include the base64 image data.
+                image_note = ""
+                if isinstance(original_content, list):
+                    image_count = sum(
+                        1
+                        for b in original_content
+                        if isinstance(b, dict) and b.get("type") == "image_url"
+                    )
+                    original_content = "\n".join(
+                        str(b.get("text") or "")
+                        for b in original_content
+                        if isinstance(b, dict) and b.get("type") == "text"
+                    )
+                    if image_count:
+                        image_note = f"\n[{image_count} image(s) removed by pruning]"
 
                 # Use intelligent summarization if requested, otherwise simple pruning
                 if intelligent:
@@ -710,14 +728,14 @@ Be brief: stay under {max_words} words. Do not repeat the request or this prompt
                     # Simple pruning: just replace with a marker
                     original_len = len(str(original_content))
                     summarized_content = f"[Tool output pruned - was {original_len:,} chars]"
+                summarized_content += image_note
 
                 # Update message with summarized content
                 pruned_msg["content"] = summarized_content
                 pruned_messages.append(pruned_msg)
 
                 # Calculate tokens saved
-                tokens_saved += self.estimator.estimate_tokens(str(original_content))
-                tokens_saved -= self.estimator.estimate_tokens(summarized_content)
+                tokens_saved += original_tokens - self.estimator.estimate_message_tokens(pruned_msg)
             else:
                 pruned_messages.append(msg)
 
