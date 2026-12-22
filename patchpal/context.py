@@ -73,8 +73,9 @@ class TokenEstimator:
                         if block.get("type") == "text":
                             # Text content
                             tokens += self.estimate_tokens(str(block.get("text", "")))
-                        elif block.get("type") == "image_url":
-                            # Image content - vision models charge varying amounts depending on:
+                        elif block.get("type") in ("image_url", "file"):
+                            # Image (or attached document, e.g. a PDF for OpenAI) - vision
+                            # models charge varying amounts depending on:
                             # - Image dimensions (larger = more tokens)
                             # - Detail level (low/high/auto)
                             # - Provider (OpenAI: 765-2,298, Anthropic/others: similar)

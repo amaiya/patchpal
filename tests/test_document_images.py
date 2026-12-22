@@ -544,3 +544,59 @@ def test_agent_sends_document_images(tmp_path, monkeypatch, pypdf_only, model_id
     # The raw MULTIMODAL_DATA payload never reaches the model as text
     tool_text = json.dumps(tool_msg["content"])
     assert MULTIMODAL_PREFIX not in tool_text
+
+
+# --- Non-image attachments (e.g. PDFs from read_pdf_native) ---
+
+PDF = [{"mime": "application/pdf", "data": "JVBERi0=", "label": "doc.pdf", "filename": "doc.pdf"}]
+
+
+def test_openai_pdf_attachment_uses_file_block():
+    """OpenAI rejects PDFs as image_url; they're injected as a file block instead."""
+    handler = ImageHandler("openai/gpt-4o")
+    messages = []
+    handler.add_multimodal_tool_result(
+        messages, "c1", "read_pdf_native", "doc text", PDF + IMAGES[:1]
+    )
+    handler.inject_pending_images(messages)
+    injected = messages[-1]["content"]
+    assert injected[0]["text"] == "Here are the attachment(s) from the tool result:"
+    assert injected[1] == {
+        "type": "file",
+        "file": {"file_data": "data:application/pdf;base64,JVBERi0=", "filename": "doc.pdf"},
+    }
+    assert injected[2]["type"] == "image_url"  # Images are unchanged
+
+
+def test_openai_attachment_default_filename():
+    handler = ImageHandler("openai/gpt-4o")
+    messages = []
+    handler.add_multimodal_tool_result(
+        messages, "c1", "t", "x", [{"mime": "application/pdf", "data": "JVBERi0="}]
+    )
+    handler.inject_pending_images(messages)
+    assert messages[-1]["content"][1]["file"]["filename"] == "document.pdf"
+
+
+def test_file_blocks_blocked_and_counted(monkeypatch):
+    from patchpal.context import TokenEstimator
+
+    msg = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "hi"},
+            {"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBERi0="}},
+        ],
+    }
+    # Counted like an image, not as 0 (or as the size of its base64)
+    estimator = TokenEstimator("anthropic/claude-sonnet-4-5")
+    text_only = {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+    assert (
+        estimator.estimate_message_tokens(msg) - estimator.estimate_message_tokens(text_only)
+        == 1200
+    )
+    # PATCHPAL_BLOCK_IMAGES also blocks attached documents
+    monkeypatch.setenv("PATCHPAL_BLOCK_IMAGES", "true")
+    [filtered] = ImageHandler.filter_images_if_blocked([msg])
+    assert [b["type"] for b in filtered["content"]] == ["text", "text"]
+    assert "blocked" in filtered["content"][1]["text"]

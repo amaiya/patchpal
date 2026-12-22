@@ -145,7 +145,9 @@ class ImageHandler:
                 pending_mb = sum(len(i["data"]) for i in self._pending_images) / (1024 * 1024)
                 if pending_mb + len(img["data"]) / (1024 * 1024) > self.max_pending_size_mb:
                     break
-                self._pending_images.append({"mime": img["mime"], "data": img["data"]})
+                self._pending_images.append(
+                    {"mime": img["mime"], "data": img["data"], "filename": img.get("filename")}
+                )
                 attached.append(label)
 
             summary = f"\n\n[{len(attached)} image(s) attached in the next message, in order: "
@@ -343,20 +345,33 @@ class ImageHandler:
         if not self._pending_images:
             return
 
+        has_files = any(not img["mime"].startswith("image/") for img in self._pending_images)
         image_content = [
             {
                 "type": "text",
-                "text": "Here are the image(s) from the tool result:",
+                "text": "Here are the attachment(s) from the tool result:"
+                if has_files
+                else "Here are the image(s) from the tool result:",
             }
         ]
 
         for img in self._pending_images:
-            image_content.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{img['mime']};base64,{img['data']}"},
-                }
-            )
+            url = f"data:{img['mime']};base64,{img['data']}"
+            if img["mime"].startswith("image/"):
+                image_content.append({"type": "image_url", "image_url": {"url": url}})
+            else:
+                # Documents such as PDFs: OpenAI rejects them as image_url and needs a file
+                # block (LiteLLM passes image_url through unchanged)
+                extension = img["mime"].split("/")[-1]
+                image_content.append(
+                    {
+                        "type": "file",
+                        "file": {
+                            "file_data": url,
+                            "filename": img.get("filename") or f"document.{extension}",
+                        },
+                    }
+                )
 
         messages.append(
             {
@@ -406,8 +421,8 @@ class ImageHandler:
             if msg.get("role") in ["user", "tool"] and isinstance(msg.get("content"), list):
                 filtered_content = []
                 for block in msg["content"]:
-                    if isinstance(block, dict) and block.get("type") == "image_url":
-                        # Replace image with text placeholder
+                    if isinstance(block, dict) and block.get("type") in ("image_url", "file"):
+                        # Replace image (or attached document) with text placeholder
                         filtered_content.append(
                             {
                                 "type": "text",

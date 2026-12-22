@@ -23,3 +23,4 @@ The documentation covers:
 - **calculator.py** - Basic arithmetic and temperature conversion (7 tools)
 - **system_tools.py** - System information and disk usage analysis (6 tools)
 - **github_tools.py** - GitHub API integration (3 tools)
+- **native_pdf.py** - Send PDFs to the model as native documents, like opencode (1 tool; models with PDF input, e.g. Claude, OpenAI, Gemini)

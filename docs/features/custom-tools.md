@@ -237,6 +237,28 @@ You: Show details for amaiya/patchpal
 Agent: [Calls get_repo_info("amaiya", "patchpal")]
 ```
 
+### native_pdf.py
+
+Send PDFs to the model as native documents, the way opencode does (1 tool):
+
+- `read_pdf_native(path, pages)` - Send the PDF file itself, and let the provider process it. Claude, for example, turns every page into an image and also extracts its text, so it sees layout, figures, charts and scans exactly as they are.
+
+**How it compares with `read_file`:** `read_file` works with any model. It extracts text, and with `include_images=true` it adds images of the pages that have figures, or of the pages you choose. `read_pdf_native` gives the model the whole document as is, but every page is charged, for every page sent. With Claude, each page costs text tokens plus a page image: Anthropic puts that at 1,500–3,000 text tokens plus up to 1,568 image tokens per page, so about 3,000–4,500 tokens per page in total. Pages with little text cost less, and Gemini charges much less per page.
+
+**Requirements:**
+
+- A model that accepts PDF input according to LiteLLM's model info (`litellm.supports_pdf_input`), like opencode's check against models.dev. For example Claude (direct or through Bedrock), OpenAI GPT-4o and GPT-4.1, Gemini, and Bedrock Nova. With other models, the tool tells the agent to use `read_file` instead.
+- With Claude, Gemini and Bedrock, the PDF goes in the tool result. With OpenAI, which doesn't accept files in tool results, PatchPal attaches it to a user message right after.
+- No extra packages (it uses pypdf, which PatchPal already installs).
+
+**Limits:** PatchPal counts an attached PDF as a single image, so its context accounting can't see the PDF's real size. To stay safe, the tool refuses if the native PDFs in the conversation would take more than 20% of the context window, and suggests a page range that fits. That's about 50 pages with a 1M-token context and 10 pages with 200K. Pruning and compaction remove old PDFs and free the budget again (for OpenAI only compaction, since pruning doesn't touch user messages). The budget uses Claude's cost per page, so it's conservative for Gemini. PDFs can be up to 20 MB, the same limit as opencode. There's no separate page limit, because the context budget always stops a long PDF first.
+
+**Example usage:**
+```
+You: Read report.pdf natively and describe the charts on pages 4-6
+Agent: [Calls read_pdf_native("report.pdf", pages="4-6")]
+```
+
 View the [examples/tools/](https://github.com/amaiya/patchpal/tree/main/examples/tools) directory for complete source code.
 
 ## Real-World Tool Ideas

@@ -1093,6 +1093,14 @@ Supported models: Any LiteLLM-supported model
                                     url = (block.get("image_url") or {}).get("url", "")
                                     print(f"  [image] {url.split(';', 1)[0]} ({len(url):,} chars)")
                                     print()
+                                elif block_type == "file":
+                                    file = block.get("file") or {}
+                                    data = str(file.get("file_data", ""))
+                                    print(
+                                        f"  [file] {file.get('filename', '')} "
+                                        f"{data.split(';', 1)[0]} ({len(data):,} chars)"
+                                    )
+                                    print()
                                 else:
                                     print(f"  [{block_type}]")
                                     print(f"  {block}")
