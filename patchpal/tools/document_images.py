@@ -287,7 +287,10 @@ def _vector_shape_boxes(backend: str, page: Any):
             # A straight line is 2 segments (move-to, line-to)
             if common.pypdfium2.raw.FPDFPath_CountSegments(obj.raw) <= 2:
                 continue
-            yield tuple(obj.get_pos())
+            # Renamed from get_pos() to get_bounds() in pypdfium2 5; both return
+            # (left, bottom, right, top)
+            get_bounds = getattr(obj, "get_bounds", None) or obj.get_pos
+            yield tuple(get_bounds())
 
 
 def _pdf_page_has_vector_figure(backend: str, page: Any) -> bool:
