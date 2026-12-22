@@ -14,7 +14,7 @@ The agent reads this file at session start to understand your project context.
 ## Project Overview
 - **PatchPal**: a Python-native AI coding/automation agent harness for regulated environments. It works with local and small-context models, and it has a terminal UI (`patchpal`) and a Python SDK (`agent.run("task")`).
 - Repo: github.com/amaiya/patchpal · Docs: amaiya.github.io/patchpal (MkDocs Material, `docs/`, `mkdocs.yml`)
-- License Apache-2.0, Python >=3.10. Current version **1.0.4** (set in `patchpal/__init__.py` `__version__`; pyproject reads it dynamically).
+- License Apache-2.0, Python >=3.10. Version is set in `patchpal/__init__.py` `__version__`; pyproject reads it dynamically.
 - LLM access goes through **LiteLLM**, so any LiteLLM model id works (e.g., `anthropic/...`, `openai/...`, `hosted_vllm/...`, `ollama_chat/...`, `bedrock/...` including GovCloud ARNs).
 - Default model: `DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"` in `patchpal/config.py`. This is the only place it's defined; override with `--model` or `PATCHPAL_MODEL`.
 
@@ -53,7 +53,7 @@ The agent reads this file at session start to understand your project context.
 
 ## Security Model (core design concern, so be careful when changing it)
 - Defaults: permission prompts on (`PATCHPAL_REQUIRE_PERMISSION`), audit log on, sensitive files (.env, credentials) blocked, sudo blocked, dynamic URLs blocked, Unicode domains blocked.
-- Most recent fixes (see CHANGELOG 1.0.2–1.0.4) closed `run_shell` approval bypasses: chained commands, redirects, `awk system()`, `find -exec/-delete`, `VAR=x cmd`, `time cmd`, credential reads like `cat .env`. When you add an auto-approved command, check redirects and chaining too.
+- Past fixes (see CHANGELOG 1.0.2–1.0.4) closed `run_shell` approval bypasses: chained commands, redirects, `awk system()`, `find -exec/-delete`, `VAR=x cmd`, `time cmd`, credential reads like `cat .env`. When you add an auto-approved command, check redirects and chaining too.
 - The agent must not be able to modify the audit log, startup files, or read-only sandbox mounts.
 - `scripts/build_alt_defaults_wheel.sh` builds a wheel with stricter defaults (`ENABLE_WEB=false`, `RESTRICT_TO_REPO=true`).
 
