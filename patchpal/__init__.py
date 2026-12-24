@@ -1,6 +1,6 @@
 """PatchPal - A Python-native coding agent harness for regulated environments."""
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 from patchpal.agent import create_agent, create_react_agent, create_tiny_agent
 from patchpal.cli.autopilot import autopilot_loop

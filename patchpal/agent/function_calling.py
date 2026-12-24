@@ -220,6 +220,39 @@ def _get_current_datetime_message() -> str:
     return f"## Current Date\nToday is {current_date}."
 
 
+# Rough characters of extracted text per document page, used to size the suggested range
+_CHARS_PER_DOC_PAGE = 3000
+
+
+def _document_truncation_hint(
+    tool_name: str, tool_args: Dict[str, Any], max_chars: int
+) -> Optional[str]:
+    """Hint for a truncated read_file of a PDF/PPTX/DOCX, or None for other results.
+
+    The generic hints suggest read_lines, which refuses binary documents.
+    """
+    path = tool_args.get("path") if isinstance(tool_args, dict) else None
+    if tool_name != "read_file" or not isinstance(path, str):
+        return None
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".pdf", ".pptx", ".ppt"):
+        unit = "pages" if ext == ".pdf" else "slides"
+        per_call = max(1, max_chars // _CHARS_PER_DOC_PAGE)
+        example = "1" if per_call == 1 else f"1-{per_call}"
+        return (
+            f"[Document text truncated to ~{max_chars:,} characters. read_lines can't read "
+            f"this file. To read more, call read_file(path={path!r}, pages='{example}') and "
+            f"continue with the next range of {unit}. Read only the {unit} you need.]"
+        )
+    if ext in (".docx", ".doc"):
+        return (
+            f"[Document text truncated to ~{max_chars:,} characters. DOCX files can't be read "
+            f"in parts with read_file or read_lines. If you need the rest, use run_shell to "
+            f"save the document's text to a .txt file, then read that with read_lines.]"
+        )
+    return None
+
+
 def _load_system_prompt() -> str:
     """Load system prompt from markdown file and substitute dynamic values.
 
@@ -945,6 +978,9 @@ Repository root takes priority if both exist."""
         max_chars: int,
     ) -> str:
         """Return the hint appended to a truncated tool result (subclasses may customize)."""
+        doc_hint = _document_truncation_hint(tool_name, tool_args, max_chars)
+        if doc_hint:
+            return doc_hint
         return (
             f"Output exceeded limits ({max_lines:,} lines or {max_chars:,} characters).\n"
             f"Consider:\n"

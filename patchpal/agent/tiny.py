@@ -24,7 +24,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from patchpal.agent.function_calling import PatchPalAgent, _content_to_text
+from patchpal.agent.function_calling import (
+    PatchPalAgent,
+    _content_to_text,
+    _document_truncation_hint,
+)
 from patchpal.config import DEFAULT_MODEL, config
 
 # Tools used when enabled_tools isn't given (same set as PATCHPAL_MINIMAL_TOOLS)
@@ -179,6 +183,9 @@ class TinyAgent(PatchPalAgent):
 
         A 4B model at 8K otherwise guessed ranges and re-read the same lines repeatedly.
         """
+        doc_hint = _document_truncation_hint(tool_name, tool_args, max_chars)
+        if doc_hint:
+            return doc_hint
         path = tool_args.get("path")
         if tool_name in ("read_file", "read_lines") and path:
             last_line = self._last_line_shown(tool_name, tool_args, truncated_output)

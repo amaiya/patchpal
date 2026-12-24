@@ -528,6 +528,50 @@ def test_patchpal_agent_truncation_hint_unchanged():
     assert "Truncated after line" not in hint
 
 
+def test_document_truncation_hint_suggests_pages_not_read_lines(monkeypatch):
+    """Truncated PDF/PPTX reads point to pages=, since read_lines refuses binary documents."""
+    monkeypatch.setenv("PATCHPAL_CONTEXT_LIMIT", "8192")
+    for agent in (create_agent(), create_tiny_agent()):
+        pdf = agent._truncation_hint("read_file", {"path": "big.PDF"}, "text\n" * 50, 2000, 100000)
+        assert "pages='1-33'" in pdf and "next range of pages" in pdf
+        assert "call read_lines" not in pdf and "Truncated after line" not in pdf
+
+        small = agent._truncation_hint("read_file", {"path": "big.pdf"}, "x", 2000, 3686)
+        assert "pages='1'" in small
+
+        pptx = agent._truncation_hint("read_file", {"path": "deck.pptx"}, "x", 2000, 100000)
+        assert "next range of slides" in pptx
+
+        docx = agent._truncation_hint("read_file", {"path": "doc.docx"}, "x", 2000, 100000)
+        assert "pages=" not in docx and "run_shell" in docx
+
+    # Other files and tools keep the existing hints
+    agent = create_agent()
+    assert "read_lines()" in agent._truncation_hint("read_file", {"path": "a.py"}, "x", 2000, 100)
+    assert "read_lines()" in agent._truncation_hint("read_lines", {"path": "a.pdf"}, "x", 2000, 100)
+    assert "read_lines()" in agent._truncation_hint("read_file", {"path": None}, "x", 2000, 100)
+
+
+def test_truncated_pdf_read_suggests_pages(monkeypatch, tmp_path):
+    """End to end: a plain read_file of a long PDF that gets truncated suggests pages=."""
+    pymupdf = pytest.importorskip("pymupdf")
+    monkeypatch.setenv("PATCHPAL_MAX_TOOL_OUTPUT_CHARS", "6000")
+    doc = pymupdf.open()
+    for n in range(1, 11):
+        page = doc.new_page()
+        for line in range(40):
+            page.insert_text((50, 50 + line * 18), f"Page {n} line {line} " + "lorem ipsum " * 5)
+    path = tmp_path / "long.pdf"
+    doc.save(str(path))
+    doc.close()
+
+    result = _run_read(create_agent(), "read_file", {"path": str(path)}, monkeypatch)
+
+    assert "output truncated to 6,000 characters" in result
+    assert f"read_file(path={str(path)!r}, pages='1-2')" in result
+    assert "read_lines()" not in result
+
+
 def test_handoff_marks_request_as_in_progress(small_agent):
     """C: after a handoff the original request reads as ongoing, not a fresh instruction."""
     agent = small_agent
