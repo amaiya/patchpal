@@ -476,9 +476,7 @@ def _read_pptx(
     for n in slide_nums:
         slide = slides[n - 1]
         text_parts.append(f"\n--- Slide {n} ---")
-        for shape in slide.shapes:
-            if hasattr(shape, "text"):
-                text_parts.append(shape.text)
+        text_parts.extend(common.pptx_shape_texts(slide.shapes))
         if include_images:
             for k, blob in enumerate(_pptx_picture_blobs(slide.shapes), 1):
                 collector.add(blob, f"slide {n}, image {k}", page=n)

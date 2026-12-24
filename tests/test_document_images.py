@@ -402,6 +402,41 @@ def test_pptx_images_per_slide(temp_repo):
     assert "Slide A" in result and "Slide B" not in result
 
 
+def test_pptx_text_includes_tables_groups_and_chart_titles(temp_repo):
+    """Text in tables, (nested) groups and chart titles is extracted, in both read paths."""
+    pptx = pytest.importorskip("pptx")
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.util import Inches
+
+    from patchpal.tools import read_file
+
+    prs = pptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    slide.shapes.title.text = "Quarterly results"
+    table = slide.shapes.add_table(2, 2, Inches(0.5), Inches(1.5), Inches(4), Inches(1)).table
+    table.cell(0, 0).text, table.cell(0, 1).text = "Region", "Sales"
+    table.cell(1, 0).text, table.cell(1, 1).text = "East", "42"
+    outer = slide.shapes.add_group_shape()
+    inner = outer.shapes.add_group_shape()
+    inner.shapes.add_textbox(Inches(5), Inches(1.5), Inches(3), Inches(1)).text = "Nested note"
+    data = CategoryChartData()
+    data.categories = ["Q1", "Q2"]
+    data.add_series("Sales", (1, 2))
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(0.5), Inches(3), Inches(4), Inches(3), data
+    ).chart
+    chart.has_title = True
+    chart.chart_title.text_frame.text = "Revenue by quarter"
+    prs.save(str(temp_repo / "t.pptx"))
+
+    for result in (read_file("t.pptx"), read_file("t.pptx", pages="1")):
+        assert "Quarterly results" in result
+        assert "Region | Sales\nEast | 42" in result
+        assert "Nested note" in result
+        assert "[Chart: Revenue by quarter]" in result
+
+
 # ---------------------------------------------------------------------------
 # ImageHandler
 # ---------------------------------------------------------------------------

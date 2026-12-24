@@ -16,6 +16,7 @@ Most recent releases are shown at the top. Each release shows:
 
 ### fixed:
 - When reading a long PDF, PPTX or DOCX cut the text off, the agent was told to continue with `read_lines`, which can't read these files. It's now told to read the next pages or slides with `pages=`, or, for DOCX, to save the text to a file first.
+- Reading a PPTX file now includes text in tables, text inside grouped shapes and chart titles. Before, only text in top-level text boxes and placeholders was returned.
 
 ## 1.1.0 (2026-12-24)
 

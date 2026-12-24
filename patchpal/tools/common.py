@@ -1464,6 +1464,36 @@ def extract_text_from_docx(content: bytes, source: str = "document") -> str:
         raise ValueError(f"DOCX extraction failed: {e}\nSource: {source}")
 
 
+def pptx_shape_texts(shapes) -> list:
+    """Return the text of PPTX shapes in slide order.
+
+    Includes text inside grouped shapes, table cells (one row per line, cells joined
+    with " | ") and chart titles, which top-level shape.text misses.
+    """
+    texts = []
+    for shape in shapes:
+        try:
+            if hasattr(shape, "shapes"):  # Group shape
+                texts.extend(pptx_shape_texts(shape.shapes))
+            elif getattr(shape, "has_table", False):
+                for row in shape.table.rows:
+                    cells = [cell.text.strip() for cell in row.cells]
+                    if any(cells):
+                        texts.append(" | ".join(cells))
+            elif getattr(shape, "has_chart", False):
+                chart = shape.chart
+                if chart.has_title and chart.chart_title.has_text_frame:
+                    title = chart.chart_title.text_frame.text.strip()
+                    if title:
+                        texts.append(f"[Chart: {title}]")
+            elif getattr(shape, "has_text_frame", False):
+                if shape.text_frame.text.strip():
+                    texts.append(shape.text_frame.text)
+        except Exception:
+            continue  # Skip shapes python-pptx can't read
+    return texts
+
+
 def extract_text_from_pptx(content: bytes, source: str = "document") -> str:
     """Extract text from PPTX content.
 
@@ -1490,9 +1520,7 @@ def extract_text_from_pptx(content: bytes, source: str = "document") -> str:
         text_parts = []
         for slide_num, slide in enumerate(prs.slides, 1):
             text_parts.append(f"\n--- Slide {slide_num} ---")
-            for shape in slide.shapes:
-                if hasattr(shape, "text"):
-                    text_parts.append(shape.text)
+            text_parts.extend(pptx_shape_texts(slide.shapes))
         return "\n".join(text_parts)
     except Exception as e:
         raise ValueError(f"PPTX extraction failed: {e}\nSource: {source}")
