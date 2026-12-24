@@ -6,7 +6,7 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.1.0 (TBD)
+## 1.1.0 (2026-12-24)
 
 ### new:
 - New `on_usage` option for `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. You pass a function, and it's called once per LLM call (including compaction) with that call's tokens, cache reads and writes, and cost. You can use it to log or monitor usage while a run is in progress, to see what compaction costs, or to bill each call to the right user or task. Unlike a global LiteLLM callback, it only reports the calls made by that agent. See the Python SDK docs.
@@ -15,6 +15,7 @@ Most recent releases are shown at the top. Each release shows:
 - New example custom tool `read_pdf_native` (`examples/tools/native_pdf.py`). Like opencode, it sends the PDF file itself to the model, and the provider processes it. Claude, for example, sees every page as an image plus its text. It works with any model that accepts PDF input according to LiteLLM, such as Claude, OpenAI GPT-4o/4.1, Gemini and Bedrock Nova. A `pages` option sends only some pages. To keep the context from overflowing, native PDFs are limited to 20% of the context window, because PatchPal counts an attached PDF as a single image. To use it, copy the file to `~/.patchpal/tools/`. See the custom tools docs.
 
 ### changed:
+- You can now add line breaks to a prompt: end a line with `\` and press `Enter`, or press `Esc` then `Enter`. Line breaks in pasted text are also kept instead of being turned into spaces. To use `Shift+Enter`, see the interactive usage docs.
 - Reading a PDF, DOCX or PPTX that contains images now starts with a note listing the pages with images or figures and how to view them.
 - PDF support no longer installs PyMuPDF, which is licensed under AGPL-3.0. `read_file` and `web_fetch` now read PDFs with pypdf (BSD-licensed), and `cryptography` is installed so encrypted PDFs that open without a password still work. To keep using PyMuPDF, which handles complex layouts better, install `pip install "patchpal[pdf]"`. It's used automatically when installed. Upgrading doesn't remove PyMuPDF if you already have it, so run `pip uninstall pymupdf` if you need an install without AGPL code.
 - The agent now suggests `MEMORY.md` updates less often, and only for things a future session couldn't easily find in the code, docs or git history.

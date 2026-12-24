@@ -5,10 +5,13 @@ import warnings
 from pathlib import Path
 
 from prompt_toolkit import prompt as pt_prompt
+from prompt_toolkit.application import get_app
 from prompt_toolkit.completion import Completer, Completion, PathCompleter, merge_completers
 from prompt_toolkit.document import Document
+from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.key_binding import KeyBindings
 from rich.console import Console
 from rich.markdown import Markdown
 
@@ -272,6 +275,33 @@ def _get_patchpal_dir() -> Path:
     return repo_dir
 
 
+def _create_prompt_bindings() -> KeyBindings:
+    """Key bindings for inserting line breaks in the prompt (Enter still submits).
+
+    - Backslash then Enter: works in every terminal with no setup. The backslash is
+      replaced by the line break.
+    - Escape then Enter: terminals can be configured to send this for Shift+Enter
+      (most terminals send the same code for Shift+Enter as for Enter).
+    """
+    bindings = KeyBindings()
+
+    @Condition
+    def _after_backslash():
+        return get_app().current_buffer.document.text_before_cursor.endswith("\\")
+
+    @bindings.add("enter", filter=_after_backslash)
+    def _backslash_newline(event):
+        buffer = event.current_buffer
+        buffer.delete_before_cursor(1)
+        buffer.insert_text("\n")
+
+    @bindings.add("escape", "enter")
+    def _escape_newline(event):
+        event.current_buffer.insert_text("\n")
+
+    return bindings
+
+
 def _save_to_history_file(command: str, history_file: Path, max_entries: int = 8000):
     """Append a command to the persistent history file.
 
@@ -463,6 +493,8 @@ Supported models: Any LiteLLM-supported model
     # Get history file path for manual logging
     history_file = _get_patchpal_dir() / "history.txt"
 
+    prompt_bindings = _create_prompt_bindings()
+
     print(" ╔═══════════════════════════════════════════════════════════╗")
     print(" ║  PatchPal - AI Coding and Automation Assistant  🤖        ║")
     print(" ╚═══════════════════════════════════════════════════════════╝")
@@ -539,14 +571,16 @@ Supported models: Any LiteLLM-supported model
                 completer=completer,
                 complete_while_typing=False,  # Only show completions on Tab
                 history=history,  # In-memory history for this session only
+                key_bindings=prompt_bindings,
+                prompt_continuation="     ",  # Align continuation lines with "You: "
             ).strip()
 
-            # Replace newlines with spaces to prevent history file corruption
-            # This can happen if user pastes multi-line text
-            user_input = user_input.replace("\n", " ").replace("\r", " ")
+            # Normalize line endings; line breaks are kept in the prompt sent to the agent
+            user_input = user_input.replace("\r\n", "\n").replace("\r", "\n")
 
-            # Save command to history file for manual review
-            _save_to_history_file(user_input, history_file)
+            # Save command to history file for manual review. The file stores one line
+            # per command, so line breaks are flattened to spaces here only.
+            _save_to_history_file(user_input.replace("\n", " "), history_file)
 
             # Check for exit commands
             if user_input.lower() in ["exit", "quit", "q"]:
@@ -670,6 +704,9 @@ Supported models: Any LiteLLM-supported model
                 print("  \033[1;33mTips:\033[0m")
                 print("    • Use UP/DOWN arrows to navigate command history")
                 print("    • Press TAB for path and skill name completion")
+                print(
+                    "    • End a line with \\ and press Enter (or press Esc, then Enter) for a line break"
+                )
                 print("    • Type your questions or requests naturally to the AI agent")
                 print("    • Use Ctrl+C to cancel current input (not the entire session)")
                 print()
@@ -1657,8 +1694,10 @@ Supported models: Any LiteLLM-supported model
 
                     log_user_prompt(user_input)
                 except Exception:
-                    # Fallback to old-style logging if audit fails
-                    audit_logger.info(_sanitize_for_logging(f"USER_PROMPT: {user_input}"))
+                    # Fallback to old-style logging if audit fails (flatten line breaks so a
+                    # multi-line prompt can't forge extra plain-text log lines)
+                    flat_input = user_input.replace("\n", " ")
+                    audit_logger.info(_sanitize_for_logging(f"USER_PROMPT: {flat_input}"))
 
                 result = agent.run(user_input, max_iterations=max_iterations)
 

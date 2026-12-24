@@ -249,6 +249,51 @@ def test_main_runs_agent_with_user_input(monkeypatch):
         mock_agent.run.assert_called_once_with("What files are here?", max_iterations=100)
 
 
+def test_main_preserves_line_breaks_in_prompt(monkeypatch):
+    """Multi-line input keeps its line breaks for the agent but is flattened in history."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(sys, "argv", ["patchpal"])
+
+    with (
+        patch("patchpal.cli.interactive.create_agent") as mock_create,
+        patch("patchpal.cli.interactive.pt_prompt", side_effect=["line one\r\nline two", "exit"]),
+        patch("patchpal.cli.interactive._save_to_history_file") as mock_save,
+    ):
+        mock_agent = MagicMock()
+        mock_agent.run.return_value = "ok"
+        mock_create.return_value = mock_agent
+
+        from patchpal.cli.interactive import main
+
+        main()
+
+        mock_agent.run.assert_called_once_with("line one\nline two", max_iterations=100)
+        assert mock_save.call_args_list[0].args[0] == "line one line two"
+
+
+def test_prompt_bindings_insert_line_breaks():
+    """Backslash+Enter and Esc+Enter insert line breaks; plain Enter submits."""
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from patchpal.cli.interactive import _create_prompt_bindings
+
+    cases = [
+        ("plain\r", "plain"),
+        ("line one\\\rline two\r", "line one\nline two"),  # backslash removed
+        ("a\\\rb\\\rc\r", "a\nb\nc"),  # repeated
+        ("line one\x1b\rline two\r", "line one\nline two"),  # Esc+Enter (Shift+Enter mapping)
+        ("ends with \\ \r", "ends with \\ "),  # backslash not right before cursor: submits
+    ]
+    for keys, expected in cases:
+        with create_pipe_input() as pipe_input:
+            pipe_input.send_text(keys)
+            session = PromptSession(input=pipe_input, output=DummyOutput())
+            result = session.prompt("You: ", key_bindings=_create_prompt_bindings())
+        assert result == expected, (keys, result)
+
+
 def test_main_skips_empty_input(monkeypatch):
     """Test that main() skips empty input."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
