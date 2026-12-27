@@ -64,6 +64,7 @@ docker run -it --rm \
    - **Optional**: For browser automation (14 additional tools): `pip install patchpal[browser] && python -m playwright install chromium`
 1. **Get an API key or a Local LLM Engine**:
    - **[Cloud]** For Anthropic models (default): Sign up at https://console.anthropic.com/
+   - **[Cloud]** Have a Claude Pro or Max subscription? Use it instead of an API key with [patchpal-claude-bridge](https://github.com/amaiya/patchpal-claude-bridge) (`pip install patchpal-claude-bridge`, then run `patchpal-claude`)
    - **[Cloud]** For OpenAI models: Get a key from https://platform.openai.com/
    - **[Local]** For vLLM: Install from https://docs.vllm.ai/ (free - no API charges)
    - **[Local]** For Ollama: Install from https://ollama.com/ (⚠️ set `OLLAMA_CONTEXT_LENGTH`, e.g., `16384` or `32768` - see Ollama section below)
