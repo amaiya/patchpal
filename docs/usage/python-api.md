@@ -49,6 +49,51 @@ print(response)
     ```
     Set `PATCHPAL_CONTEXT_LIMIT` to your served window size (e.g., `16384`). Unlike the CLI, `create_agent()` doesn't switch to TinyAgent automatically. See [Small Context Windows](../context-management.md#small-context-windows-tinyagent) for more details.
 
+## Structured Output (Pydantic)
+
+Pass `output_type` to `run()` to get back a validated object instead of a string:
+
+```python
+from pydantic import BaseModel, Field
+from patchpal import create_agent
+
+class RepoSummary(BaseModel):
+    language: str = Field(description="Main programming language")
+    python_files: int = Field(description="Number of .py files in the repo")
+    has_tests: bool = Field(description="Whether the repo has a tests directory")
+    summary: str = Field(description="One-sentence description of the project")
+
+agent = create_agent(model_id="anthropic/claude-opus-5-5")
+result = agent.run("Look around this repository and summarize it.", output_type=RepoSummary)
+
+result               # RepoSummary(language='Python', python_files=87, has_tests=True, summary='...')
+result.python_files  # 87
+result.model_dump()  # {'language': 'Python', 'python_files': 87, ...}
+```
+
+If the answer still doesn't validate after the retries, `OutputValidationError` is raised:
+
+```python
+from patchpal.agent import OutputValidationError
+
+try:
+    result = agent.run("Summarize this repo.", output_type=RepoSummary, max_output_retries=1)
+except OutputValidationError as e:
+    print(e.error)       # what didn't validate
+    print(e.raw_output)  # the model's last answer
+```
+
+How it works:
+
+- The JSON Schema for `output_type` is added to the end of your task. The agent can still use tools as usual, and when it's done, its final answer must be JSON.
+- PatchPal looks for that JSON in the final answer: the whole answer, a fenced `json` code block, or a JSON object or array inside other text. It then validates it with Pydantic.
+- If validation fails, the error is sent back to the model and it gets another try. You get 2 retries by default (`max_output_retries=...`). After that, `OutputValidationError` is raised, and it includes the last answer (`raw_output`) and the error (`error`).
+- `output_type` can be any type Pydantic can validate with `TypeAdapter`, not just a `BaseModel`. For example, `list[str]`, a `TypedDict`, or a dataclass.
+- It works with `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. Retries are added to the conversation history, like any other message.
+
+!!! tip
+    Keep schemas small and add `Field(description=...)` to fields. Small local models are much more reliable with flat schemas that have only a few fields.
+
 ## Adding Custom Tools
 
 Custom tools can be used in three ways:

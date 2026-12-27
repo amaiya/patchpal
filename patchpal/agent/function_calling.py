@@ -1394,18 +1394,52 @@ Repository root takes priority if both exist."""
 
         return cost
 
-    def run(self, user_message: str, max_iterations: int = 100) -> str:
+    def run(
+        self,
+        user_message: str,
+        max_iterations: int = 100,
+        output_type: Any = None,
+        max_output_retries: Optional[int] = None,
+    ) -> Any:
         """Run the agent on a user message.
 
         Args:
             user_message: The user's request
             max_iterations: Maximum number of agent iterations (default: 100)
+            output_type: Optional Pydantic model (or any type supported by
+                ``pydantic.TypeAdapter``). If given, the final answer is parsed as JSON,
+                validated, and returned as an instance of this type.
+            max_output_retries: Retries after a validation failure when ``output_type``
+                is set (default: 2). Each retry sends the validation error to the model.
 
         Returns:
-            The agent's final response
+            The agent's final response (str), or a validated ``output_type`` instance
+
+        Raises:
+            OutputValidationError: If ``output_type`` is set and the final answer still
+                doesn't validate after all retries
         """
-        # Track URLs from user message (for web_fetch security)
-        if not config.ALLOW_DYNAMIC_URLS:
+        if output_type is None:
+            return self._run_turn(user_message, max_iterations)
+
+        from patchpal.agent.structured import run_structured
+
+        return run_structured(
+            lambda msg, is_retry: self._run_turn(msg, max_iterations, track_urls=not is_retry),
+            user_message,
+            output_type,
+            max_output_retries,
+        )
+
+    def _run_turn(
+        self, user_message: str, max_iterations: int = 100, track_urls: bool = True
+    ) -> str:
+        """Run one agent turn and return the final text response.
+
+        ``track_urls=False`` is for messages PatchPal generates from model output (e.g.,
+        structured-output retries): their URLs must not count as user-provided.
+        """
+        if track_urls and not config.ALLOW_DYNAMIC_URLS:
             from patchpal.tools.web_tools import get_url_tracker
 
             get_url_tracker().add_urls_from_text(user_message)

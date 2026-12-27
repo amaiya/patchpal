@@ -389,16 +389,45 @@ The information above is from {name} ({info["location_note"]}) and persists acro
         # For ReAct agent, no special cleanup needed
         pass
 
-    def run(self, user_message: str, max_iterations: int = 100) -> str:
+    def run(
+        self,
+        user_message: str,
+        max_iterations: int = 100,
+        output_type: Any = None,
+        max_output_retries: Optional[int] = None,
+    ) -> Any:
         """Run the agent on a user message.
 
         Args:
             user_message: The user's question/request
             max_iterations: Maximum number of iterations before giving up
+            output_type: Optional Pydantic model (or any type supported by
+                ``pydantic.TypeAdapter``). If given, the final answer is parsed as JSON,
+                validated, and returned as an instance of this type.
+            max_output_retries: Retries after a validation failure when ``output_type``
+                is set (default: 2). Each retry sends the validation error to the model.
 
         Returns:
-            The agent's final answer
+            The agent's final answer (str), or a validated ``output_type`` instance
+
+        Raises:
+            OutputValidationError: If ``output_type`` is set and the final answer still
+                doesn't validate after all retries
         """
+        if output_type is None:
+            return self._run_turn(user_message, max_iterations)
+
+        from patchpal.agent.structured import run_structured
+
+        return run_structured(
+            lambda msg, is_retry: self._run_turn(msg, max_iterations),
+            user_message,
+            output_type,
+            max_output_retries,
+        )
+
+    def _run_turn(self, user_message: str, max_iterations: int = 100) -> str:
+        """Run one agent turn and return the final text answer."""
         # Add system prompt as first message if this is the start
         if not self.messages or self.messages[0]["role"] != "system":
             self.messages.insert(0, {"role": "system", "content": self.system_prompt})

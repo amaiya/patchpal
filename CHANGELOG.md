@@ -6,10 +6,10 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.1.1 (TBD)
+## 1.2.0 (TBD)
 
 ### new:
-- N/A
+- `agent.run()` can now return structured output. Pass a Pydantic model (or any type Pydantic can validate) as `output_type`, e.g. `agent.run("Fix the tests", output_type=TestReport)`, and you get back a validated `TestReport` instead of a string. The agent can still use tools as usual. If its final answer doesn't match the schema, the validation error is sent back to the model so it can try again (2 retries by default, set with `max_output_retries`). After the last retry, `OutputValidationError` is raised. This works with `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. See the Python SDK docs.
 
 ### changed:
 - The default model is now `anthropic/claude-opus-5-5` (was `anthropic/claude-sonnet-5-5`). To keep using Sonnet, pass `--model anthropic/claude-sonnet-5-5` or set `PATCHPAL_MODEL`.

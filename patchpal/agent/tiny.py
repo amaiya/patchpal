@@ -253,10 +253,12 @@ class TinyAgent(PatchPalAgent):
             # If loading fails, silently continue (don't break agent initialization)
             pass
 
-    def run(self, user_message: str, max_iterations: int = 100) -> str:
-        """Run the agent on a user message (resets the per-turn handoff count)."""
+    def _run_turn(
+        self, user_message: str, max_iterations: int = 100, track_urls: bool = True
+    ) -> str:
+        """Run one agent turn (resets the per-turn handoff count)."""
         self._handoffs_this_turn = 0
-        return super().run(user_message, max_iterations)
+        return super()._run_turn(user_message, max_iterations, track_urls=track_urls)
 
     def _should_stop_turn(self) -> Optional[str]:
         """Stop the turn after too many handoffs without a new user message.
