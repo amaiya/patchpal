@@ -6,7 +6,7 @@ PatchPal can be configured through `PATCHPAL_*` environment variables to customi
 
 ```bash
 export PATCHPAL_MODEL=openai/gpt-5.2          # Override default model
-# Priority: CLI arg > PATCHPAL_MODEL env var > default (anthropic/claude-sonnet-5-5)
+# Priority: CLI arg > PATCHPAL_MODEL env var > default (anthropic/claude-opus-5-5)
 
 # Extra LiteLLM parameters (JSON format)
 export PATCHPAL_LITELLM_KWARGS='{"reasoning_effort": "high", "temperature": 0.7}'
@@ -75,6 +75,9 @@ fully supported for non-SSO environments.
 ### Security & Permissions
 
 By default, PatchPal asks for your approval before write operations (e.g., `write_file`, `edit_file`) and before shell commands that are not auto-approved. Read-only operations and harmless shell commands run without prompting.
+
+
+#### Turning Off Approval Prompts
 
 Setting `PATCHPAL_REQUIRE_PERMISSION=false` turns off these approval prompts, and [autopilot mode](usage/autopilot.md) runs without them. In either case, run PatchPal in [sandbox mode](usage/sandbox.md) so the agent stays isolated from your host system.
 

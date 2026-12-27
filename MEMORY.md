@@ -16,7 +16,7 @@ The agent reads this file at session start to understand your project context.
 - Repo: github.com/amaiya/patchpal · Docs: amaiya.github.io/patchpal (MkDocs Material, `docs/`, `mkdocs.yml`)
 - License Apache-2.0, Python >=3.10. Version is set in `patchpal/__init__.py` `__version__`; pyproject reads it dynamically.
 - LLM access goes through **LiteLLM**, so any LiteLLM model id works (e.g., `anthropic/...`, `openai/...`, `hosted_vllm/...`, `ollama_chat/...`, `bedrock/...` including GovCloud ARNs).
-- Default model: `DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"` in `patchpal/config.py`. This is the only place it's defined; override with `--model` or `PATCHPAL_MODEL`.
+- Default model: `DEFAULT_MODEL = "anthropic/claude-opus-5-5"` in `patchpal/config.py`. This is the only place it's defined; override with `--model` or `PATCHPAL_MODEL`.
 
 ## Entry Points (pyproject `[project.scripts]`)
 - `patchpal` → `patchpal.cli.interactive:main`

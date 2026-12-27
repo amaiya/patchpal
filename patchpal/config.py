@@ -22,7 +22,7 @@ import os
 from typing import Optional
 
 # Default LLM model (used when no CLI arg or PATCHPAL_MODEL env var is given)
-DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"
+DEFAULT_MODEL = "anthropic/claude-opus-5-5"
 
 
 def _get_env_bool(env_var: str, default: str = "false") -> bool:

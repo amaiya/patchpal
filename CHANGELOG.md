@@ -12,7 +12,7 @@ Most recent releases are shown at the top. Each release shows:
 - N/A
 
 ### changed:
-- N/A
+- The default model is now `anthropic/claude-opus-5-5` (was `anthropic/claude-sonnet-5-5`). To keep using Sonnet, pass `--model anthropic/claude-sonnet-5-5` or set `PATCHPAL_MODEL`.
 
 ### fixed:
 - When reading a long PDF, PPTX or DOCX cut the text off, the agent was told to continue with `read_lines`, which can't read these files. It's now told to read the next pages or slides with `pages=`, or, for DOCX, to save the text to a file first.
