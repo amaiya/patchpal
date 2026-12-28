@@ -671,6 +671,13 @@ def build_container_args(sandbox_args, patchpal_args, env_file_keys=None):
         if host_user:
             container_args.extend(["-e", f"PATCHPAL_AUDIT_USER={host_user}"])
 
+    # Containers have no display, so the browser tools' Chromium must run headless.
+    # A -e PATCHPAL_BROWSER_HEADLESS or an exported value (forwarded below) wins.
+    if "PATCHPAL_BROWSER_HEADLESS" not in user_env and not os.environ.get(
+        "PATCHPAL_BROWSER_HEADLESS"
+    ):
+        container_args.extend(["-e", "PATCHPAL_BROWSER_HEADLESS=true"])
+
     # Pass through environment variables.
     # WITHOUT --env-file: pass through matching vars from the full host environment.
     # WITH --env-file: isolate from the host, but still forward the vars that were

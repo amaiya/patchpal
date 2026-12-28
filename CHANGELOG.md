@@ -9,7 +9,7 @@ Most recent releases are shown at the top. Each release shows:
 ## 1.2.0 (2026-12-28)
 
 ### new:
-- New `PATCHPAL_BROWSER_HEADLESS` setting. Set it to `true` to run the browser tools' Chromium without a window, on servers, in containers and anywhere else without a display. Before, the browser always opened a visible window, so the browser tools couldn't start where there was no display. The default is still a visible window.
+- New `PATCHPAL_BROWSER_HEADLESS` setting. Set it to `true` to run the browser tools' Chromium without a window, on servers, in containers and anywhere else without a display. Before, the browser always opened a visible window, so the browser tools couldn't start where there was no display. The default is still a visible window. `patchpal-sandbox` sets it to `true` inside its containers, so the browser tools work there if the image has Playwright installed (`--image`).
 - `agent.run()` can now return structured output. Pass a Pydantic model (or any type Pydantic can validate) as `output_type`, e.g. `agent.run("Fix the tests", output_type=TestReport)`, and you get back a validated `TestReport` instead of a string. The agent can still use tools as usual. If its final answer doesn't match the schema, the validation error is sent back to the model so it can try again (2 retries by default, set with `max_output_retries`). After the last retry, `OutputValidationError` is raised. This works with `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. See the Python SDK docs.
 
 ### changed:

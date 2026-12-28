@@ -446,6 +446,8 @@ patchpal-sandbox --env-file .env -- --model anthropic/claude-sonnet-5-5
 
 **Note**: When using `--env-file`, host provider variables (`AWS_*`, `OPENAI_*`, `ANTHROPIC_*`, etc.) are intentionally excluded for better security isolation. This prevents accidental credential leakage from your shell environment. Host `PATCHPAL_*` variables are still passed through because they are configuration settings, not secrets. If the same variable is set in both places, the `.env` file value takes precedence.
 
+**Browser tools**: The sandbox sets `PATCHPAL_BROWSER_HEADLESS=true`, because containers have no display for a browser window. The default sandbox image doesn't include Playwright, so the browser tools only appear if you use an image that has Playwright and Chromium installed (`--image`). To override the setting, pass `-e PATCHPAL_BROWSER_HEADLESS=false` or export it on the host.
+
 ### Git Commits
 
 Git is installed in the sandbox image, but your host `~/.gitconfig` is **not**

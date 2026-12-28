@@ -169,6 +169,33 @@ def test_explicit_audit_user_is_not_overridden(monkeypatch):
     assert _audit_user_args(monkeypatch, ["PATCHPAL_AUDIT_USER=bob"]) == ["PATCHPAL_AUDIT_USER=bob"]
 
 
+def _headless_args(monkeypatch, env=(), host_value=None):
+    if host_value is None:
+        monkeypatch.delenv("PATCHPAL_BROWSER_HEADLESS", raising=False)
+    else:
+        monkeypatch.setenv("PATCHPAL_BROWSER_HEADLESS", host_value)
+    sandbox_args = _SandboxArgs()
+    sandbox_args.env = list(env)
+    with (
+        mock.patch.object(sandbox, "detect_runtime", return_value="podman"),
+        mock.patch.object(sandbox, "ensure_podman_machine"),
+    ):
+        args, _ = sandbox.build_container_args(sandbox_args, ["--model", "x"])
+    return [a for a in args if a.startswith("PATCHPAL_BROWSER_HEADLESS=")]
+
+
+def test_browser_is_headless_in_the_container(monkeypatch):
+    """Containers have no display, so the browser tools need headless Chromium."""
+    assert _headless_args(monkeypatch) == ["PATCHPAL_BROWSER_HEADLESS=true"]
+
+
+def test_explicit_headless_setting_is_not_overridden(monkeypatch):
+    assert _headless_args(monkeypatch, ["PATCHPAL_BROWSER_HEADLESS=false"]) == [
+        "PATCHPAL_BROWSER_HEADLESS=false"
+    ]
+    assert _headless_args(monkeypatch, host_value="false") == ["PATCHPAL_BROWSER_HEADLESS=false"]
+
+
 def _restricted_script(monkeypatch):
     """Return the bash script patchpal-sandbox runs with --restrict-network."""
     sandbox_args = _SandboxArgs()
