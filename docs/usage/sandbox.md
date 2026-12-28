@@ -533,10 +533,11 @@ If `--restrict-network` isn't blocking traffic:
    patchpal-sandbox --restrict-network --test-restrictions --env-file .env
    ```
 
-2. **Verify iptables inside container**:
+2. **Verify iptables inside container** (IPv4 and IPv6 rules):
    ```bash
    patchpal-sandbox --restrict-network --shell
    $ iptables -L -n
+   $ ip6tables -L -n
    ```
 
 3. **Check that Podman has necessary capabilities** (automatically added by patchpal-sandbox)

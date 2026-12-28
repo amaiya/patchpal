@@ -364,8 +364,11 @@ python3 -c "import litellm; print('✓ LiteLLM initialized')" 2>/dev/null || ech
 echo ""
 echo "=== Setting up network restrictions ==="
 
-# Process allowed URLs and resolve IPs
+# Process allowed URLs and resolve IPs. IPv4 and IPv6 addresses are kept apart: iptables
+# only takes IPv4 and ip6tables only IPv6. (`getent hosts` returns whichever family the
+# system prefers, which can be IPv6 only, e.g. on GitHub's runners.)
 ALLOWED_IPS=""
+ALLOWED_IPS6=""
 """
 
     # Add URL resolution for each allowed URL. Each resolved IP is paired with its
@@ -381,20 +384,30 @@ ALLOWED_IPS=""
 # Resolve: {hostname} (port {port})
 HOSTNAME="{hostname}"
 echo "Resolving: $HOSTNAME"
-IPS=$(getent hosts "$HOSTNAME" | awk '{{ print $1 }}' || true)
-if [ -z "$IPS" ]; then
+IPS=$(getent ahostsv4 "$HOSTNAME" | awk '{{ print $1 }}' | sort -u || true)
+# ahostsv6 also returns IPv4-mapped addresses (::ffff:a.b.c.d); those are covered above
+IPS6=$(getent ahostsv6 "$HOSTNAME" | awk '{{ print $1 }}' | grep -v -i '^::ffff:' | sort -u || true)
+if [ -z "$IPS$IPS6" ]; then
     echo "  WARNING: Could not resolve $HOSTNAME"
-else
+fi
+if [ -n "$IPS" ]; then
     while read -r IP; do
         echo "  Resolved: $IP"
         ALLOWED_IPS="$ALLOWED_IPS$IP {port}"$'\\n'
     done <<< "$IPS"
 fi
+if [ -n "$IPS6" ]; then
+    while read -r IP; do
+        echo "  Resolved (IPv6): $IP"
+        ALLOWED_IPS6="$ALLOWED_IPS6$IP {port}"$'\\n'
+    done <<< "$IPS6"
+fi
 """
 
     script += """
 # Deduplicate IPs
-ALL_ALLOWED_IPS=$(echo -e "$ALLOWED_IPS" | sort -u | grep -v '^$')
+ALL_ALLOWED_IPS=$(echo -e "$ALLOWED_IPS" | sort -u | grep -v '^$' || true)
+ALL_ALLOWED_IPS6=$(echo -e "$ALLOWED_IPS6" | sort -u | grep -v '^$' || true)
 
 # Install iptables if not available
 if ! command -v iptables &> /dev/null; then
@@ -415,6 +428,12 @@ if [ -z "$RESOLVER_IPS" ]; then
     echo "Cannot configure secure DNS filtering without a resolver"
     exit 1
 fi
+# IPv6 resolvers (with a ':') get ip6tables rules below
+RESOLVER_IPS6=$(echo "$RESOLVER_IPS" | grep ':' || true)
+RESOLVER_IPS=$(echo "$RESOLVER_IPS" | grep -v ':' || true)
+
+# DNS exfiltration rules, for iptables (IPv4) or ip6tables (IPv6); see below
+add_dns_exfil_rules() { :; }
 """
 
     # Add DNS exfiltration blocking if enabled
@@ -423,37 +442,40 @@ fi
 # Block DNS record types used for data exfiltration (SECURITY ENHANCEMENT)
 # This prevents DNS tunneling attacks that use TXT, NULL, or SRV records
 # to encode and exfiltrate sensitive data through DNS queries
+add_dns_exfil_rules() {
+    local T="$1"
+
+    # Block TXT records (type 16 = 0x0010)
+    # TXT records can carry up to 255 bytes of arbitrary text per record
+    # Commonly used for DNS tunneling due to large payload capacity
+    $T -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 10|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-TXT: " --log-level 4
+    $T -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 10|" --algo bm -j DROP
+    $T -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 10|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-TXT: " --log-level 4
+    $T -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 10|" --algo bm -j DROP
+
+    # Block NULL records (type 10 = 0x000a)
+    # NULL records are explicitly designed to carry arbitrary binary data
+    # No legitimate use in normal DNS resolution
+    $T -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 0a|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-NULL: " --log-level 4
+    $T -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 0a|" --algo bm -j DROP
+    $T -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 0a|" --algo bm -j DROP
+
+    # Block SRV records (type 33 = 0x0021)
+    # Service records can be abused for tunneling
+    $T -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 21|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-SRV: " --log-level 4
+    $T -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 21|" --algo bm -j DROP
+    $T -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 21|" --algo bm -j DROP
+
+    # Block large DNS queries (likely subdomain encoding for data exfiltration)
+    # Normal DNS queries: 50-100 bytes
+    # Queries with encoded data in subdomains: 200+ bytes
+    # This catches attempts to encode data in long subdomain names
+    $T -A OUTPUT -p udp --dport 53 -m length --length 150:65535 -j LOG --log-prefix "BLOCKED-DNS-LARGE: " --log-level 4
+    $T -A OUTPUT -p udp --dport 53 -m length --length 150:65535 -j DROP
+    $T -A OUTPUT -p tcp --dport 53 -m length --length 150:65535 -j DROP
+}
 echo "Blocking DNS record types used for data exfiltration..."
-
-# Block TXT records (type 16 = 0x0010)
-# TXT records can carry up to 255 bytes of arbitrary text per record
-# Commonly used for DNS tunneling due to large payload capacity
-iptables -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 10|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-TXT: " --log-level 4
-iptables -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 10|" --algo bm -j DROP
-iptables -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 10|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-TXT: " --log-level 4
-iptables -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 10|" --algo bm -j DROP
-
-# Block NULL records (type 10 = 0x000a)
-# NULL records are explicitly designed to carry arbitrary binary data
-# No legitimate use in normal DNS resolution
-iptables -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 0a|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-NULL: " --log-level 4
-iptables -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 0a|" --algo bm -j DROP
-iptables -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 0a|" --algo bm -j DROP
-
-# Block SRV records (type 33 = 0x0021)
-# Service records can be abused for tunneling
-iptables -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 21|" --algo bm -j LOG --log-prefix "BLOCKED-DNS-SRV: " --log-level 4
-iptables -A OUTPUT -p udp --dport 53 -m string --hex-string "|00 21|" --algo bm -j DROP
-iptables -A OUTPUT -p tcp --dport 53 -m string --hex-string "|00 21|" --algo bm -j DROP
-
-# Block large DNS queries (likely subdomain encoding for data exfiltration)
-# Normal DNS queries: 50-100 bytes
-# Queries with encoded data in subdomains: 200+ bytes
-# This catches attempts to encode data in long subdomain names
-iptables -A OUTPUT -p udp --dport 53 -m length --length 150:65535 -j LOG --log-prefix "BLOCKED-DNS-LARGE: " --log-level 4
-iptables -A OUTPUT -p udp --dport 53 -m length --length 150:65535 -j DROP
-iptables -A OUTPUT -p tcp --dport 53 -m length --length 150:65535 -j DROP
-
+add_dns_exfil_rules iptables
 echo "✓ DNS exfiltration protections active (TXT/NULL/SRV/LARGE queries blocked)"
 """
 
@@ -472,11 +494,9 @@ done <<< "$RESOLVER_IPS"
 
 # Allow localhost
 iptables -A OUTPUT -d 127.0.0.1/8 -j ACCEPT
-# Allow IPv6 localhost (if IPv6 is available)
-ip6tables -A OUTPUT -d ::1/128 -j ACCEPT 2>/dev/null || true
 
 # Allow each resolved IP on its URL's port
-if [ -n "$ALL_ALLOWED_IPS" ]; then
+if [ -n "$ALL_ALLOWED_IPS$ALL_ALLOWED_IPS6" ]; then
     echo "Allowed IPs:"
     while read -r IP PORT; do
         if [ -n "$IP" ]; then
@@ -495,9 +515,46 @@ iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -j LOG --log-prefix "BLOCKED: " --log-level 4
 iptables -A OUTPUT -j DROP
 
+# IPv6 gets the same policy. iptables only covers IPv4, so without these rules any
+# IPv6 traffic would bypass the allowlist.
+HAS_IPV6=0
+if [ -f /proc/net/if_inet6 ] && grep -qv ' lo$' /proc/net/if_inet6; then
+    HAS_IPV6=1
+fi
+if command -v ip6tables > /dev/null 2>&1 && ip6tables -L OUTPUT -n > /dev/null 2>&1; then
+    ip6tables -A OUTPUT -o lo -j ACCEPT
+    if [ -n "$RESOLVER_IPS6" ]; then
+        add_dns_exfil_rules ip6tables
+        while IFS= read -r RESOLVER_IP; do
+            if [ -n "$RESOLVER_IP" ]; then
+                echo "  $RESOLVER_IP (DNS over IPv6 - A/AAAA records only)"
+                ip6tables -A OUTPUT -d $RESOLVER_IP -p udp --dport 53 -j ACCEPT
+                ip6tables -A OUTPUT -d $RESOLVER_IP -p tcp --dport 53 -j ACCEPT
+            fi
+        done <<< "$RESOLVER_IPS6"
+    fi
+    while read -r IP PORT; do
+        if [ -n "$IP" ]; then
+            echo "  $IP (port $PORT, IPv6)"
+            ip6tables -A OUTPUT -d $IP -p tcp --dport $PORT -j ACCEPT
+        fi
+    done <<< "$ALL_ALLOWED_IPS6"
+    ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    ip6tables -A OUTPUT -j LOG --log-prefix "BLOCKED6: " --log-level 4 2> /dev/null || true
+    ip6tables -A OUTPUT -j DROP
+    echo "✓ IPv6 restricted the same way"
+elif [ "$HAS_IPV6" = 1 ]; then
+    echo "❌ ERROR: This container has IPv6, but ip6tables isn't usable, so IPv6 traffic"
+    echo "can't be restricted. Refusing to continue with an incomplete firewall."
+    exit 1
+else
+    echo "IPv6 isn't available in this container (nothing to restrict)"
+fi
+
 echo ""
 echo "=== Firewall rules active ==="
 iptables -L OUTPUT -n -v
+ip6tables -L OUTPUT -n -v 2> /dev/null || true
 echo ""
 echo "Waiting for iptables rules to fully apply..."
 sleep 1
@@ -518,6 +575,15 @@ if curl -m 5 -s https://google.com > /dev/null 2>&1; then
     exit 1
 else
     echo "  ✓ PASSED: google.com blocked as expected"
+fi
+if [ "$HAS_IPV6" = 1 ]; then
+    echo "Test 1b: Attempting to reach google.com over IPv6 (should be BLOCKED):"
+    if curl -6 -m 5 -s https://google.com > /dev/null 2>&1; then
+        echo "  ❌ FAILED: google.com was reachable over IPv6 (should be blocked)"
+        exit 1
+    else
+        echo "  ✓ PASSED: IPv6 blocked as expected"
+    fi
 fi
 echo ""
 

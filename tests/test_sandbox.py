@@ -72,9 +72,9 @@ def test_script_allowed_ip_loop_produces_ip_port_pairs():
 
     stub = """
 getent() {
-    case "$2" in
-        api.openai.com) echo "1.1.1.1 api.openai.com"; echo "1.1.1.2 api.openai.com" ;;
-        host.containers.internal) echo "10.0.2.2 host.containers.internal" ;;
+    case "$1:$2" in
+        ahostsv4:api.openai.com) echo "1.1.1.1 STREAM api.openai.com"; echo "1.1.1.2 STREAM api.openai.com" ;;
+        ahostsv4:host.containers.internal) echo "10.0.2.2 STREAM host.containers.internal" ;;
     esac
 }
 iptables() { echo "RULE $*"; }
@@ -86,6 +86,67 @@ iptables() { echo "RULE $*"; }
         "RULE -A OUTPUT -d 1.1.1.2 -p tcp --dport 443 -j ACCEPT",
         "RULE -A OUTPUT -d 10.0.2.2 -p tcp --dport 11434 -j ACCEPT",
     ]
+
+
+def _run_firewall_section(script, stub):
+    """Run everything from URL resolution to the rule listing, with stubbed commands."""
+    start = script.index('ALLOWED_IPS=""')
+    end = script.index('echo "=== Firewall rules active ==="')
+    result = subprocess.run(
+        ["bash", "-c", stub + script[start:end]], capture_output=True, text=True
+    )
+    return result
+
+
+# api.anthropic.com resolved to IPv6 only with `getent hosts` on GitHub's runners, and the
+# old script handed that address to iptables, which failed.
+DUAL_STACK_GETENT = """
+getent() {
+    case "$1:$2" in
+        ahostsv4:api.anthropic.com) echo "160.79.104.10 STREAM api.anthropic.com" ;;
+        ahostsv6:api.anthropic.com)
+            echo "2607:6bc0::10 STREAM api.anthropic.com"
+            echo "2607:6bc0::10 DGRAM"
+            echo "::ffff:160.79.104.10 RAW" ;;
+    esac
+}
+iptables() { echo "RULE4 $*"; }
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires bash")
+def test_script_restricts_ipv6_with_ip6tables():
+    script = sandbox.build_network_restriction_script(["https://api.anthropic.com"])
+    stub = DUAL_STACK_GETENT + 'ip6tables() { echo "RULE6 $*"; }\n'
+    result = _run_firewall_section(script, stub)
+    assert result.returncode == 0, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    v4 = [line for line in lines if line.startswith("RULE4")]
+    v6 = [line for line in lines if line.startswith("RULE6")]
+    # IPv6 addresses never go to iptables (that broke on GitHub), IPv4 ones never to ip6tables
+    assert not any(":" in line.split(" -d ")[-1].split()[0] for line in v4 if " -d " in line)
+    assert "RULE4 -A OUTPUT -d 160.79.104.10 -p tcp --dport 443 -j ACCEPT" in v4
+    assert v4[-1] == "RULE4 -A OUTPUT -j DROP"
+    # IPv6: same allow-then-drop policy; the IPv4-mapped address is left out
+    assert "RULE6 -A OUTPUT -d 2607:6bc0::10 -p tcp --dport 443 -j ACCEPT" in v6
+    assert not any("::ffff:" in line for line in v6)
+    assert v6[-1] == "RULE6 -A OUTPUT -j DROP"
+    assert "RULE6 -A OUTPUT -o lo -j ACCEPT" in v6
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires bash")
+def test_script_refuses_ipv6_it_cannot_restrict(tmp_path):
+    """If the container has IPv6 but ip6tables doesn't work, fail instead of leaving it open."""
+    script = sandbox.build_network_restriction_script(["https://api.anthropic.com"])
+    script = script.replace("/proc/net/if_inet6", str(tmp_path / "if_inet6"))
+    (tmp_path / "if_inet6").write_text(
+        "fe800000000000000000000000000001 02 40 20 80     eth0\n"
+        "00000000000000000000000000000001 01 80 10 80       lo\n"
+    )
+    stub = DUAL_STACK_GETENT + "ip6tables() { return 3; }\n"
+    result = _run_firewall_section(script, stub)
+    assert result.returncode == 1
+    assert "IPv6, but ip6tables isn't usable" in result.stdout
 
 
 def test_ollama_and_vllm_endpoints_are_detected(monkeypatch):

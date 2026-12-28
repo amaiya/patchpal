@@ -6,6 +6,18 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
+## 1.2.1 (2026-12-28)
+
+### new:
+- N/A
+
+### changed:
+- N/A
+
+### fixed:
+- `patchpal-sandbox --restrict-network` now restricts IPv6 traffic too. Before, the firewall only had IPv4 rules, so in a container with IPv6 connectivity the agent could reach any host over IPv6, bypassing the allowlist. IPv6 now gets the same policy (allowed hosts only, then drop everything else). If the container has IPv6 but `ip6tables` can't be used, the sandbox refuses to start instead of leaving IPv6 open.
+- `--restrict-network` no longer fails to start when an allowed host resolves to IPv6 first. The firewall passed the IPv6 address to `iptables`, which only accepts IPv4 ("host/network not found"); this happened on GitHub's runners. IPv4 and IPv6 addresses are now resolved and allowed separately.
+
 ## 1.2.0 (2026-12-28)
 
 ### new:
