@@ -63,6 +63,9 @@ class StreamRenderer:
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
+        # Set by stop() to wake the spinner thread at once, instead of waiting for its
+        # next frame (which delayed every stop() by up to UPDATE_INTERVAL).
+        self._stop_event = threading.Event()
         self._token_count = 0
         self._start_time = 0.0
         self._first_token_time: Optional[float] = None
@@ -92,6 +95,7 @@ class StreamRenderer:
             return
 
         self._running = True
+        self._stop_event.clear()
         self._start_time = time.time()
         self._first_token_time = None
         self._token_count = 0
@@ -112,8 +116,9 @@ class StreamRenderer:
             return
 
         self._running = False
+        self._stop_event.set()
 
-        # Wait for thread to finish
+        # Wait for thread to finish (it wakes immediately; see _render_loop)
         if self._thread:
             self._thread.join(timeout=0.5)
             self._thread = None
@@ -143,10 +148,10 @@ class StreamRenderer:
             self._first_token_time = time.time()
 
     def _render_loop(self):
-        """Background thread that updates the spinner."""
-        while self._running:
+        """Background thread that updates the spinner until stop() is called."""
+        while not self._stop_event.is_set():
             self._render()
-            time.sleep(self.UPDATE_INTERVAL)
+            self._stop_event.wait(self.UPDATE_INTERVAL)
 
     def _render(self):
         """Render the current status line."""

@@ -15,8 +15,10 @@ Most recent releases are shown at the top. Each release shows:
 ### changed:
 - The default model is now `anthropic/claude-opus-5-5` (was `anthropic/claude-sonnet-5-5`). To keep using Sonnet, pass `--model anthropic/claude-sonnet-5-5` or set `PATCHPAL_MODEL`.
 - `browser_screenshot` now captures only the visible browser window by default (it used to capture the whole page). Full-page screenshots of long pages were scaled down so much that the text couldn't be read. To see more of a page, the agent can scroll and take another screenshot. Pass `full_page=True` to capture the whole page as before.
+- PatchPal starts about 0.7 seconds faster. The PDF library pypdf is now loaded the first time a PDF is read, instead of every time PatchPal starts.
 
 ### fixed:
+- Fixed a short pause (up to 0.15 seconds) after every streamed response. The "Generating..." spinner had to finish its current frame before it could stop.
 - When reading a long PDF, PPTX or DOCX cut the text off, the agent was told to continue with `read_lines`, which can't read these files. It's now told to read the next pages or slides with `pages=`, or, for DOCX, to save the text to a file first.
 - Reading a PPTX file now includes text in tables, text inside grouped shapes and chart titles. Before, only text in top-level text boxes and placeholders was returned.
 - Reading a very large image, such as a full-page `browser_screenshot` of a long web page, no longer breaks the session. Before, the image was sent at full size, Anthropic/Bedrock rejected it ("image dimensions exceed max allowed size: 8000 pixels"), and every later request failed with the same error. Images larger than 1568 px on their longest side are now scaled down before they're sent.

@@ -13,9 +13,16 @@ def test_stream_renderer_imports():
     assert stream_completion is not None
 
 
+def _fast_renderer(**kwargs):
+    """A renderer that draws a frame every 10 ms, so short sleeps cover several frames."""
+    renderer = StreamRenderer(**kwargs)
+    renderer.UPDATE_INTERVAL = 0.01
+    return renderer
+
+
 def test_stream_renderer_basic():
     """Test basic StreamRenderer functionality."""
-    renderer = StreamRenderer(show_tokens=True, show_interrupt_hint=True)
+    renderer = _fast_renderer(show_tokens=True, show_interrupt_hint=True)
 
     # Should not be running initially
     assert not renderer._running
@@ -23,44 +30,56 @@ def test_stream_renderer_basic():
     # Start renderer
     renderer.start()
     assert renderer._running
-    time.sleep(0.2)  # Let it run briefly
+    time.sleep(0.03)  # Let it run briefly
 
     # Update with tokens
     renderer.update_tokens(25)
     assert renderer._token_count == 25
-    time.sleep(0.2)
+    time.sleep(0.03)
 
     # Stop renderer
     renderer.stop()
     assert not renderer._running
 
 
+def test_stream_renderer_stop_does_not_wait_for_next_frame():
+    """stop() wakes the spinner thread instead of waiting out its frame interval."""
+    renderer = StreamRenderer()
+    renderer.UPDATE_INTERVAL = 5.0
+    renderer.start()
+    time.sleep(0.02)  # the thread is now waiting for its next frame
+    started = time.monotonic()
+    renderer.stop()
+    assert time.monotonic() - started < 1.0
+    assert renderer._thread is None
+
+
 def test_stream_renderer_token_updates():
     """Test that token updates work correctly."""
-    renderer = StreamRenderer(show_tokens=True)
+    renderer = _fast_renderer(show_tokens=True)
     renderer.start()
 
     # Update tokens progressively
     for i in [10, 20, 30, 40, 50]:
         renderer.update_tokens(i)
         assert renderer._token_count == i
-        time.sleep(0.05)
+        time.sleep(0.01)
 
     renderer.stop(show_summary=False)
 
 
 def test_stream_renderer_no_tokens():
     """Test renderer without token display."""
-    renderer = StreamRenderer(show_tokens=False, show_interrupt_hint=False)
+    renderer = _fast_renderer(show_tokens=False, show_interrupt_hint=False)
     renderer.start()
-    time.sleep(0.3)
+    time.sleep(0.03)
     renderer.stop(show_summary=False)
     # Should complete without errors
 
 
 def test_stream_renderer_first_token_time():
     """Test that first token time is recorded."""
-    renderer = StreamRenderer()
+    renderer = _fast_renderer()
     renderer.start()
 
     # Initially no first token time
@@ -72,7 +91,7 @@ def test_stream_renderer_first_token_time():
     first_time = renderer._first_token_time
 
     # Subsequent updates don't change first token time
-    time.sleep(0.1)
+    time.sleep(0.02)
     renderer.update_tokens(10)
     assert renderer._first_token_time == first_time
 

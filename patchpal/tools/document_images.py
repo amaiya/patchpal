@@ -212,7 +212,9 @@ def _open_pdf(content: bytes, source: str) -> Tuple[str, Any]:
         if backend == "pdfium":
             return backend, common.pypdfium2.PdfDocument(content)
         if backend == "pypdf":
-            return backend, common.pypdf.PdfReader(io.BytesIO(content))
+            import pypdf
+
+            return backend, pypdf.PdfReader(io.BytesIO(content))
     except Exception as e:
         raise ValueError(f"PDF extraction failed: {e}\nSource: {source}")
     raise ValueError(

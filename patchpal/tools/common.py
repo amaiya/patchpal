@@ -1,6 +1,7 @@
 """Tools with security guardrails for safe code modification."""
 
 import difflib
+import importlib.util
 import logging
 import mimetypes
 import os
@@ -39,12 +40,9 @@ try:
 except (ImportError, OSError):
     PYPDFIUM2_AVAILABLE = False
 
-try:
-    import pypdf  # noqa: F401
-
-    PYPDF_AVAILABLE = True
-except ImportError:
-    PYPDF_AVAILABLE = False
+# pypdf takes ~0.7s to import, so only check that it's installed here; it's imported
+# where a PDF is read (extract_text_from_pdf here, _open_pdf in document_images).
+PYPDF_AVAILABLE = importlib.util.find_spec("pypdf") is not None
 
 try:
     import docx  # noqa: F401
@@ -1421,6 +1419,8 @@ def extract_text_from_pdf(content: bytes, source: str = "document") -> str:
     if backend == "pypdf":
         try:
             import io
+
+            import pypdf
 
             reader = pypdf.PdfReader(io.BytesIO(content))
             return "\n".join(page.extract_text() or "" for page in reader.pages)
