@@ -384,3 +384,61 @@ def test_patchpal_repo_folder_falls_back_to_workspace_at_root(monkeypatch, tmp_p
     mounts = [args[i + 1] for i, a in enumerate(args) if a == "-v" and ".patchpal" in args[i + 1]]
     assert f"{home / '.patchpal' / 'repos' / 'workspace'}:/root/.patchpal/repos/workspace" in mounts
     assert not any(m.startswith(f"{home / '.patchpal' / 'repos'}:") for m in mounts)
+
+
+# iptables stub for a kernel without xt_string/xt_length (e.g., stock WSL2): those
+# rules fail the way real iptables does, everything else succeeds.
+NO_STRING_MATCH_IPTABLES = """
+iptables() {
+    case " $* " in
+        *" -m string "*|*" -m length "*) echo "RULE_APPEND failed" >&2; return 4 ;;
+    esac
+    echo "RULE4 $*"
+}
+ip6tables() { echo "RULE6 $*"; }
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires bash")
+def test_script_adds_dns_exfil_rules_when_supported():
+    script = sandbox.build_network_restriction_script(
+        ["https://api.anthropic.com"], allow_weak_dns_filter=False
+    )
+    stub = DUAL_STACK_GETENT + 'ip6tables() { echo "RULE6 $*"; }\n'
+    result = _run_firewall_section(script, stub)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RULE4 -A OUTPUT -p udp --dport 53 -m string" in result.stdout
+    assert "RULE4 -A OUTPUT -p udp --dport 53 -m length" in result.stdout
+    assert "DNS exfiltration protections active" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires bash")
+def test_script_refuses_kernel_without_string_match_by_default(monkeypatch):
+    monkeypatch.delenv("PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER", raising=False)
+    script = sandbox.build_network_restriction_script(["https://api.anthropic.com"])
+    result = _run_firewall_section(script, DUAL_STACK_GETENT + NO_STRING_MATCH_IPTABLES)
+    assert result.returncode == 1
+    assert "lacks the iptables 'string'/'length' matches" in result.stdout
+    assert "PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER=true" in result.stdout
+    assert "RULE4 -A OUTPUT -j DROP" not in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires bash")
+@pytest.mark.parametrize("via_env", [True, False])
+def test_script_can_opt_into_weak_dns_filter(monkeypatch, via_env):
+    if via_env:
+        monkeypatch.setenv("PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER", "true")
+        script = sandbox.build_network_restriction_script(["https://api.anthropic.com"])
+    else:
+        monkeypatch.delenv("PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER", raising=False)
+        script = sandbox.build_network_restriction_script(
+            ["https://api.anthropic.com"], allow_weak_dns_filter=True
+        )
+    result = _run_firewall_section(script, DUAL_STACK_GETENT + NO_STRING_MATCH_IPTABLES)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DNS-exfiltration rules are SKIPPED" in result.stdout
+    # Everything else is still in place
+    lines = [line for line in result.stdout.splitlines() if line.startswith("RULE4")]
+    assert "RULE4 -A OUTPUT -d 160.79.104.10 -p tcp --dport 443 -j ACCEPT" in lines
+    assert any("--dport 53 -j ACCEPT" in line for line in lines)
+    assert lines[-1] == "RULE4 -A OUTPUT -j DROP"

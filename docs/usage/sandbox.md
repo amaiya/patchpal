@@ -267,6 +267,16 @@ With `--restrict-network`, the firewall blocks:
 - ❌ Data exfiltration attempts
 - ❌ Backdoor downloads
 
+DNS queries can only go to the container's own resolver. On top of that, the firewall blocks DNS record types and query sizes used for DNS tunneling (TXT, NULL, and SRV records, and queries over 150 bytes).
+
+!!! warning "WSL2 and other kernels without the `string`/`length` iptables matches"
+    The DNS tunneling rules need kernel support (`CONFIG_NETFILTER_XT_MATCH_STRING` and `CONFIG_NETFILTER_XT_MATCH_LENGTH`). The stock WSL2 kernel doesn't include it, and this applies to both Docker and Podman, because every WSL2 distro shares one kernel. On such kernels the sandbox refuses to start and explains why. You have two options:
+
+    - Use a kernel with both options enabled (on WSL2, set `kernel=` in `.wslconfig`).
+    - Set `PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER=true` to skip only the DNS tunneling rules (a warning is printed). The allowlist, resolver pinning, and default-drop rules still apply, but data could still leak through ordinary DNS lookups to a domain someone controls.
+
+    Check your kernel with `zcat /proc/config.gz | grep -E "XT_MATCH_(STRING|LENGTH)"`.
+
 ### Auto-Detected LLM Endpoints
 
 The sandbox automatically detects and allows these endpoints based on your environment variables:

@@ -6,6 +6,17 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
+## 1.2.2 (TBD)
+
+### new:
+- `PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER=true` lets `patchpal-sandbox --restrict-network` run on kernels without the iptables `string`/`length` matches (such as the stock WSL2 kernel) by skipping only the DNS tunneling rules, with a warning. The allowlist and default-drop rules still apply. `build_network_restriction_script()` has a matching `allow_weak_dns_filter` parameter.
+
+### changed:
+- N/A
+
+### fixed:
+- `patchpal-sandbox --restrict-network` no longer exits with an unexplained error (exit code 4) on kernels without the iptables `string`/`length` matches, such as the stock WSL2 kernel, with Docker or Podman. It now checks for them first and, if they're missing, stops with a message explaining the cause and the options.
+
 ## 1.2.1 (2026-12-28)
 
 ### new:
