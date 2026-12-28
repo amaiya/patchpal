@@ -109,6 +109,23 @@ def read_file(path: str, include_images: bool = False, pages: Optional[str] = No
         else:
             image_mime = "image/png"  # fallback
 
+        # Downscale oversized images (e.g. full-page screenshots): providers reject large
+        # dimensions (Anthropic/Bedrock: >8000px), and a rejected image in the history
+        # breaks every later request in the session
+        try:
+            from PIL import Image
+
+            from patchpal.tools.document_images import MAX_IMAGE_DIM, encode_image
+
+            with Image.open(p) as img:
+                too_big = max(img.size) > MAX_IMAGE_DIM
+            if too_big:
+                encoded = encode_image(content_bytes, min_dim=0)
+                if encoded:
+                    image_mime, b64_data = encoded
+        except Exception:
+            pass  # Pillow can't decode it (e.g. some ICO/BMP variants): send as-is
+
         # Return IMAGE_DATA format that agent will convert to multimodal content
         # This bypasses tool output truncation limits (PATCHPAL_MAX_TOOL_OUTPUT_CHARS)
         return f"IMAGE_DATA:{image_mime}:{b64_data}"

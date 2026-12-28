@@ -17,6 +17,7 @@ Most recent releases are shown at the top. Each release shows:
 ### fixed:
 - When reading a long PDF, PPTX or DOCX cut the text off, the agent was told to continue with `read_lines`, which can't read these files. It's now told to read the next pages or slides with `pages=`, or, for DOCX, to save the text to a file first.
 - Reading a PPTX file now includes text in tables, text inside grouped shapes and chart titles. Before, only text in top-level text boxes and placeholders was returned.
+- Reading a very large image, such as a full-page `browser_screenshot` of a long web page, no longer breaks the session. Before, the image was sent at full size, Anthropic/Bedrock rejected it ("image dimensions exceed max allowed size: 8000 pixels"), and every later request failed with the same error. Images larger than 1568 px on their longest side are now scaled down before they're sent.
 
 ## 1.1.0 (2026-12-24)
 

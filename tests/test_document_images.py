@@ -635,3 +635,30 @@ def test_file_blocks_blocked_and_counted(monkeypatch):
     [filtered] = ImageHandler.filter_images_if_blocked([msg])
     assert [b["type"] for b in filtered["content"]] == ["text", "text"]
     assert "blocked" in filtered["content"][1]["text"]
+
+
+def test_read_file_downscales_oversized_image(temp_repo):
+    """A tall full-page screenshot must be shrunk below provider limits (8000px)."""
+    import base64
+
+    from patchpal.tools import read_file
+    from patchpal.tools.document_images import MAX_IMAGE_DIM
+
+    Image.new("RGB", (1280, 9000), "white").save(temp_repo / "tall.png")
+    _, mime, b64 = read_file("tall.png").split(":", 2)
+    img = Image.open(io.BytesIO(base64.b64decode(b64)))
+    assert mime == "image/jpeg"
+    assert max(img.size) <= MAX_IMAGE_DIM
+
+
+def test_read_file_keeps_small_image_unchanged(temp_repo):
+    """Images within limits (including tiny ones) are sent as the original bytes."""
+    import base64
+
+    from patchpal.tools import read_file
+
+    path = temp_repo / "small.png"
+    Image.new("RGB", (16, 16), "red").save(path)
+    _, mime, b64 = read_file("small.png").split(":", 2)
+    assert mime == "image/png"
+    assert base64.b64decode(b64) == path.read_bytes()

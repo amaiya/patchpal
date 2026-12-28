@@ -105,11 +105,12 @@ def _compact_page_spec(pages: List[int]) -> str:
     return ",".join(parts)
 
 
-def encode_image(image: Any) -> Optional[Tuple[str, str]]:
+def encode_image(image: Any, min_dim: int = MIN_IMAGE_DIM) -> Optional[Tuple[str, str]]:
     """Downscale and re-encode an image for a vision model.
 
     Args:
         image: Raw image bytes or a PIL Image
+        min_dim: Images whose shorter side is below this are skipped (returns None)
 
     Returns:
         (mime_type, base64_data), or None if the image is too small or can't be decoded
@@ -122,7 +123,7 @@ def encode_image(image: Any) -> Optional[Tuple[str, str]]:
     except Exception:
         return None  # Unsupported format (e.g. EMF/WMF, JBIG2) or corrupt data
 
-    if min(img.size) < MIN_IMAGE_DIM:
+    if min(img.size) < min_dim:
         return None
 
     img.thumbnail((MAX_IMAGE_DIM, MAX_IMAGE_DIM))
