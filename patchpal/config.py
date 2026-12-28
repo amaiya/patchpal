@@ -93,6 +93,16 @@ class Config:
         return _get_env_bool("PATCHPAL_ENABLE_BROWSER", "true")
 
     @property
+    def BROWSER_HEADLESS(self) -> bool:
+        """Run the browser tools' Chromium without a window (default: false).
+
+        By default the browser window is visible so you can watch what the agent
+        does. Set this to true on servers, in containers and anywhere else without
+        a display, where a visible browser can't start.
+        """
+        return _get_env_bool("PATCHPAL_BROWSER_HEADLESS", "false")
+
+    @property
     def ENABLE_MCP(self) -> bool:
         """Enable Model Context Protocol tools (default: true)."""
         return _get_env_bool("PATCHPAL_ENABLE_MCP", "true")

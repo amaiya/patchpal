@@ -388,6 +388,9 @@ export PATCHPAL_ENABLE_BROWSER=false         # Disable browser tools (Playwright
                                               # web_search/web_fetch (default: true)
                                               # Browser tools also require Playwright to be installed and
                                               # PATCHPAL_ENABLE_WEB=true
+export PATCHPAL_BROWSER_HEADLESS=true        # Run the browser without a window (default: false, a visible
+                                              # window you can watch). Use on servers, in containers and
+                                              # anywhere else without a display
 
 # SSL Certificate Verification
 # For web_search and web_fetch (requests/DDGS-based):

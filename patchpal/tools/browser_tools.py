@@ -238,7 +238,9 @@ class _BrowserState:
             try:
                 cls._context = cls._playwright.chromium.launch_persistent_context(
                     str(user_data_dir),
-                    headless=False,  # Visible browser for user visibility
+                    # Visible by default so the user can watch; headless where there's
+                    # no display (servers, containers): PATCHPAL_BROWSER_HEADLESS=true
+                    headless=config.BROWSER_HEADLESS,
                     args=[
                         "--disable-blink-features=AutomationControlled",  # Anti-detection
                     ],

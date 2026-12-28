@@ -129,6 +129,8 @@ Fetch and read content from URLs.
 > **Security Note:** Browser tools respect the `PATCHPAL_ENABLE_WEB` environment variable. If web tools are disabled (`PATCHPAL_ENABLE_WEB=false`), browser tools are also disabled.
 >
 > To disable **only** the browser tools while keeping `web_search`/`web_fetch`, set `PATCHPAL_ENABLE_BROWSER=false` (default: `true`).
+>
+> **No display?** The browser window is visible by default so you can watch the agent. On a server, in a container, or anywhere else without a display, set `PATCHPAL_BROWSER_HEADLESS=true` to run Chromium without a window.
 
 Interactive browser automation for JavaScript-heavy sites, forms, dynamic content, and complex web interactions that `web_fetch` cannot handle.
 
@@ -432,7 +434,7 @@ Browser tools inherit `web_fetch` security:
 ### Implementation Details
 
 - **Browser**: Chromium via Playwright
-- **Visibility**: Non-headless by default (visible browser)
+- **Visibility**: A visible browser window by default; headless with `PATCHPAL_BROWSER_HEADLESS=true`
 - **Viewport**: 1280x900
 - **Timeouts**: 30s navigation, 10s interactions
 - **Session**: Single persistent browser instance across tools
