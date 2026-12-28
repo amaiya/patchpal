@@ -252,9 +252,10 @@ Fill form fields with text.
 - Browser must be open first
 
 ### browser_screenshot
-Take a full-page screenshot.
+Take a screenshot of the visible browser window.
 
 - **Example**: `browser_screenshot("/tmp/page.png")`
+- **Full page**: `browser_screenshot("/tmp/page.png", full_page=True)` captures the entire scrollable page. Very tall pages are scaled down when read and may become unreadable, so for long pages prefer `browser_scroll()` followed by another screenshot
 - Saves as PNG file
 - Useful for debugging or capturing visual state
 - Returns path to saved screenshot

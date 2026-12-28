@@ -627,14 +627,19 @@ def browser_fill(selector: str, text: str, clear: bool = True) -> str:
     return f"✓ Filled '{selector}'\nCurrent URL: {page.url}"
 
 
-def browser_screenshot(path: str = "") -> str:
-    """Take a full-page screenshot of the current browser page.
+def browser_screenshot(path: str = "", full_page: bool = False) -> str:
+    """Take a screenshot of the current browser page.
 
-    Note: Screenshots are always taken of the entire page, not individual frames.
-    If you've switched to a frame, the screenshot will still capture the whole page.
+    By default only the visible window is captured, so the image stays readable.
+    To see more of a long page, call browser_scroll() and take another screenshot.
+
+    Note: Screenshots are always taken of the main page, not individual frames.
+    If you've switched to a frame, the screenshot will still capture the main page.
 
     Args:
         path: Where to save screenshot. If empty, saves to /tmp/patchpal_screenshot.png
+        full_page: Capture the entire scrollable page instead of just the visible window.
+            Very tall pages are scaled down when read, which can make text unreadable.
 
     Returns:
         Path to saved screenshot file
@@ -643,6 +648,10 @@ def browser_screenshot(path: str = "") -> str:
         ValueError: If browser not open
     """
     _operation_limiter.check_limit("browser_screenshot")
+
+    # Some models send booleans as strings
+    if isinstance(full_page, str):
+        full_page = full_page.strip().lower() in ("true", "1", "yes")
 
     if not _BrowserState.is_open():
         raise ValueError("Browser not open. Use browser_navigate(url) first to open a page.")
@@ -657,10 +666,10 @@ def browser_screenshot(path: str = "") -> str:
     save_path = Path(path).expanduser().resolve()
     save_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Take full-page screenshot
-    page.screenshot(path=str(save_path), full_page=True)
+    page.screenshot(path=str(save_path), full_page=bool(full_page))
 
-    return f"✓ Screenshot saved: {save_path}\nURL: {page.url}\nTitle: {page.title()}"
+    scope = "full page" if full_page else "visible window"
+    return f"✓ Screenshot saved ({scope}): {save_path}\nURL: {page.url}\nTitle: {page.title()}"
 
 
 def browser_get_text(max_chars: int = 20000) -> str:

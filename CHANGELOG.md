@@ -13,6 +13,7 @@ Most recent releases are shown at the top. Each release shows:
 
 ### changed:
 - The default model is now `anthropic/claude-opus-5-5` (was `anthropic/claude-sonnet-5-5`). To keep using Sonnet, pass `--model anthropic/claude-sonnet-5-5` or set `PATCHPAL_MODEL`.
+- `browser_screenshot` now captures only the visible browser window by default (it used to capture the whole page). Full-page screenshots of long pages were scaled down so much that the text couldn't be read. To see more of a page, the agent can scroll and take another screenshot. Pass `full_page=True` to capture the whole page as before.
 
 ### fixed:
 - When reading a long PDF, PPTX or DOCX cut the text off, the agent was told to continue with `read_lines`, which can't read these files. It's now told to read the next pages or slides with `pages=`, or, for DOCX, to save the text to a file first.

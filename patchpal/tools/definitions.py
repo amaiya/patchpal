@@ -315,13 +315,17 @@ Tip: Read README first for context when exploring repositories.""",
         "type": "function",
         "function": {
             "name": "browser_screenshot",
-            "description": "Take a full-page screenshot of the current browser page and save to file. Useful for debugging or capturing visual state.",
+            "description": "Take a screenshot of the current browser page (visible window by default) and save to file. Useful for debugging or capturing visual state. To see more of a long page, use browser_scroll() and take another screenshot. To read page content, browser_get_text() is cheaper.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
                         "description": "Where to save screenshot (default: /tmp/patchpal_screenshot.png)",
+                    },
+                    "full_page": {
+                        "type": "boolean",
+                        "description": "Capture the entire scrollable page instead of just the visible window (default: false). Very tall pages are scaled down when read and may become unreadable.",
                     },
                 },
             },
