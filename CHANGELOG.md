@@ -6,7 +6,7 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.2.0 (TBD)
+## 1.2.0 (2026-12-28)
 
 ### new:
 - `agent.run()` can now return structured output. Pass a Pydantic model (or any type Pydantic can validate) as `output_type`, e.g. `agent.run("Fix the tests", output_type=TestReport)`, and you get back a validated `TestReport` instead of a string. The agent can still use tools as usual. If its final answer doesn't match the schema, the validation error is sent back to the model so it can try again (2 retries by default, set with `max_output_retries`). After the last retry, `OutputValidationError` is raised. This works with `create_agent()`, `create_tiny_agent()` and `create_react_agent()`. See the Python SDK docs.
@@ -19,6 +19,7 @@ Most recent releases are shown at the top. Each release shows:
 - When reading a long PDF, PPTX or DOCX cut the text off, the agent was told to continue with `read_lines`, which can't read these files. It's now told to read the next pages or slides with `pages=`, or, for DOCX, to save the text to a file first.
 - Reading a PPTX file now includes text in tables, text inside grouped shapes and chart titles. Before, only text in top-level text boxes and placeholders was returned.
 - Reading a very large image, such as a full-page `browser_screenshot` of a long web page, no longer breaks the session. Before, the image was sent at full size, Anthropic/Bedrock rejected it ("image dimensions exceed max allowed size: 8000 pixels"), and every later request failed with the same error. Images larger than 1568 px on their longest side are now scaled down before they're sent.
+- Fixed LiteLLM warnings about failing to download the model cost map being printed over the interactive prompt (e.g. when GitHub isn't reachable). These warnings are now hidden. They're harmless, because LiteLLM falls back to its bundled cost map.
 
 ## 1.1.0 (2026-12-24)
 
