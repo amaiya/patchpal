@@ -20,6 +20,7 @@ Most recent releases are shown at the top. Each release shows:
 - `find` patterns are now matched from the search folder, so `sub/*` no longer matches `other/sub/file.py`. `**` now matches zero or more folders anywhere in a pattern, so `**/*.py` includes top-level files and `src/**/test_*.py` includes `src/test_root.py`, including when `max_depth` is set. A trailing `**` (`src/**`) now returns the files below it on every Python version (#90).
 - `find` no longer returns files outside the search folder for patterns containing `..` (e.g. `../*`) (#90).
 - `find` without `max_depth` is faster: it only walks the folders the pattern can reach (#90).
+- `find` without `max_depth` no longer fills its results with files from inside `.git` (on PatchPal's own repo, `find("**/*")` returned 93 `.git` files out of its 100 results). `.git` is now only searched when a pattern names it, like `.git/config` or `.git/**`, or with `path=".git"`. Other hidden folders such as `.github` are still searched.
 
 ## 1.2.2 (2026-12-29)
 

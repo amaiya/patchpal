@@ -20,6 +20,9 @@ from patchpal.tools.common import (
 MAX_RESULTS = 100
 MAX_OUTPUT_BYTES = 50 * 1024
 
+# Searched only when a pattern names it exactly (see _walk_pattern)
+GIT_DIR = ".git"
+
 
 def _split_glob(pattern: str) -> tuple[list[str], bool]:
     """Split a glob into path segments, normalized the way Path.glob() reads it.
@@ -158,6 +161,11 @@ def _walk_pattern(directory: str, segments: list[str], out: list[str]) -> None:
     Each "**" followed by more segments starts a walk of the remaining
     pattern from every folder below it, so patterns with several "**"
     (like "**/a/**/b/**/c") can be slow on very large trees.
+
+    ".git" is only entered (or listed, when it is a file, as in submodules
+    and worktrees) if a segment names it exactly, as in ".git/config". "**"
+    and wildcards skip it: it is rarely in .gitignore, and its internals
+    would otherwise fill most results of a search like "**/*".
     """
     if not segments:
         return
@@ -174,17 +182,21 @@ def _walk_pattern(directory: str, segments: list[str], out: list[str]) -> None:
             else:
                 # Trailing "**" selects every file below, at any depth
                 for entry in _scan(current):
+                    if entry.name == GIT_DIR:
+                        continue
                     if _is_real_dir(entry):
                         stack.append(entry.path)
                     elif _is_file(entry):
                         out.append(entry.path)
                 continue
             for entry in _scan(current):
-                if _is_real_dir(entry):
+                if entry.name != GIT_DIR and _is_real_dir(entry):
                     stack.append(entry.path)
         return
     trailing_stars = bool(rest) and all(part == "**" for part in rest)
     for entry in _scan(directory):
+        if entry.name == GIT_DIR and seg != GIT_DIR:
+            continue
         if not fnmatch.fnmatchcase(entry.name, seg):
             continue
         child = entry.path
@@ -294,7 +306,8 @@ def find(pattern: str = "**/*", path: Optional[str] = None, max_depth: Optional[
         # same paths and results do not depend on the Python version
         # (Path.glob changed how a trailing "**" treats files in 3.13).
         # The two still differ on hidden folders: the depth limited walk
-        # skips them, while this one enters them (as Path.glob does).
+        # skips them, while this one enters them (as Path.glob does), except
+        # .git, which is only entered when the pattern names it.
         matches = _unlimited_matches(search_dir, pattern)
 
     # Load gitignore patterns if .gitignore exists

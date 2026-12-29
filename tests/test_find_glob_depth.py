@@ -202,6 +202,52 @@ def test_literal_folder_names_match_case_exactly(repo):
 HIDDEN_INSIDE = [".git/objects/ab/object", ".venv/lib/pkg.py", "sub/.cache/nested/data"]
 
 
+GIT_TREE = [
+    "top.py",
+    ".git/config",
+    ".git/HEAD",
+    ".git/objects/ab/object",
+    ".github/workflows/ci.yml",
+    "vendor/lib/.git",  # a submodule or worktree has a .git file
+    "vendor/lib/mod.py",
+]
+
+
+@pytest.fixture
+def git_repo(tmp_path, monkeypatch):
+    root = make_tree(tmp_path / "repo", GIT_TREE)
+    use_root(monkeypatch, root)
+    return root
+
+
+@pytest.mark.parametrize("pattern", ["**/*", "**", "*", "**/config", "*/config", "**/*/HEAD"])
+def test_unlimited_search_skips_git_unless_named(git_repo, pattern):
+    got = run_find(pattern)
+    assert not any(".git" in p.split("/") for p in got), got
+
+
+def test_unlimited_search_keeps_other_hidden_folders(git_repo):
+    assert run_find("**/*") == {
+        "top.py",
+        ".github/workflows/ci.yml",
+        "vendor/lib/mod.py",
+    }
+    assert run_find("**/*.yml") == {".github/workflows/ci.yml"}
+
+
+def test_git_is_searched_when_named(git_repo):
+    assert run_find(".git/config") == {".git/config"}
+    assert run_find(".git/*") == {".git/config", ".git/HEAD"}
+    assert run_find(".git/**") == {".git/config", ".git/HEAD", ".git/objects/ab/object"}
+    assert run_find("**/.git/config") == {".git/config"}
+    assert run_find("vendor/lib/.git") == {"vendor/lib/.git"}
+    assert run_find("**/*", path=".git") == {
+        ".git/config",
+        ".git/HEAD",
+        ".git/objects/ab/object",
+    }
+
+
 @pytest.mark.parametrize("parent", ["visible", ".hidden"])
 def test_hidden_parent_does_not_block_find(tmp_path, monkeypatch, parent):
     root = make_tree(
