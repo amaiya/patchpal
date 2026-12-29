@@ -25,6 +25,7 @@ The documentation covers:
 - **commit/** - Best practices for creating git commits
 - **review/** - Comprehensive code review checklist
 - **add-tests/** - Add comprehensive pytest tests with templates
+- **init-notebook/** - Make a repo resumable across sessions: creates `NOTEBOOK.md` (or `/init-notebook CLAW.md`) with the goal, status, run and decision logs, and the rules for keeping them current, and points `MEMORY.md`/`AGENTS.md`/`CLAUDE.md` to it
 
 ### From Anthropic's Official Skills Repository
 

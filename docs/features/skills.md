@@ -43,6 +43,7 @@ The PatchPal repository includes [example skills](https://github.com/amaiya/patc
 - **commit** - Best practices for creating git commits with proper formatting and conventional commit standards
 - **review** - Comprehensive code review checklist covering security, performance, code quality, and documentation
 - **add-tests** - Add comprehensive pytest tests (includes code block templates and test structure examples)
+- **init-notebook** - Treat a repo as an always-on assistant that continues where it left off. Creates a notebook file (`NOTEBOOK.md`, or another name such as `/init-notebook CLAW.md`) holding the goal, requirements, current status ("Resuming"), decision log and run log, plus rules telling the agent to keep it current without being asked. It then adds a pointer to the notebook in the instructions file loaded at startup (`MEMORY.md`, `AGENTS.md` or `CLAUDE.md`). A new session can then be told "continue"
 
 ### From Anthropic's Official Skills Repository
 
@@ -63,6 +64,7 @@ cd patchpal
 cp -r examples/skills/commit ~/.patchpal/skills/
 cp -r examples/skills/review ~/.patchpal/skills/
 cp -r examples/skills/add-tests ~/.patchpal/skills/
+cp -r examples/skills/init-notebook ~/.patchpal/skills/
 cp -r examples/skills/skill-creator ~/.patchpal/skills/
 ```
 
