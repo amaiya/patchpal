@@ -489,6 +489,44 @@ def log_agent_response(response: str, success: bool = True):
     _log_entry(entry)
 
 
+def audited_run(run, user_message: str, audit_prompt: Optional[str] = None):
+    """Call ``run()`` (one agent turn), logging the prompt before it and the response
+    after it (or the error, which is then re-raised).
+
+    Used by the agents' ``run()``, so the CLI, autopilot and Python SDK use all log
+    prompts and responses. ``audit_prompt`` is what to log as the prompt instead of
+    ``user_message`` (the CLI logs "/skill args", not the expanded skill). Logging never
+    breaks the run.
+
+    Args:
+        run: Zero-argument callable that runs the turn and returns its result
+        user_message: The message the agent is given
+        audit_prompt: What to log as the prompt (default: ``user_message``)
+
+    Returns:
+        Whatever ``run()`` returns
+    """
+    try:
+        log_user_prompt(user_message if audit_prompt is None else audit_prompt)
+    except Exception:
+        pass
+    try:
+        result = run()
+    except Exception as e:
+        try:
+            log_agent_response(f"Error: {e}", success=False)
+        except Exception:
+            pass
+        raise
+    try:
+        # Structured output: log the validated object as JSON
+        dump = getattr(result, "model_dump_json", None)
+        log_agent_response(dump() if callable(dump) else str(result), success=True)
+    except Exception:
+        pass
+    return result
+
+
 def log_tool_execution(tool_name: str, parameters: dict = None, operation_num: int = None):
     """Log a tool execution.
 

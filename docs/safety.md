@@ -152,7 +152,7 @@ The audit log is described under **Operational Safety** above. Each entry is a J
 | `approval_type`, `reason`, `outcome` | How the action was approved or why it was blocked, and whether it succeeded |
 | `prev_hash`, `hash` | Hash chain (see below) |
 
-Prompts and responses are cut to 1,000 characters and tool arguments, including shell commands, to 200, unless `PATCHPAL_AUDIT_LOG_FULL=true` is set (see [Configuration](configuration.md)).
+Prompts and responses are cut to 1,000 characters and tool arguments, including shell commands, to 200, unless `PATCHPAL_AUDIT_LOG_FULL=true` is set (see [Configuration](configuration.md)). Prompts and responses are logged by `agent.run()`, so they're recorded the same way whether you use the CLI, autopilot or the [Python API](usage/python-api.md). For skills, the CLI logs what you typed (`/skill args`), not the expanded instructions; from Python, pass `audit_prompt=` to `agent.run()` to do the same.
 
 **Tamper evidence.** Each entry includes a SHA-256 hash of its contents and the hash of the entry before it, so each session forms one chain. The chain ends with a `SESSION_END` entry, which is logged when PatchPal exits, including when it's used from Python. To check the chains, run this script (change `<repo-name>`):
 

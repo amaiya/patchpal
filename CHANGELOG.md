@@ -6,15 +6,16 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.2.2 (TBD)
+## 1.2.2 (2026-12-29)
 
 ### new:
 - N/A
 
 ### changed:
-- N/A
+- `agent.run()` takes an optional `audit_prompt=`: what to record as the prompt in the audit log instead of the message (the CLI uses it to log `/skill args` rather than the expanded skill).
 
 ### fixed:
+- The audit log now records prompts and responses (`USER_PROMPT`, `AGENT_RESPONSE`) when PatchPal is used from Python, not only from the CLI: `agent.run()` logs them itself. A run that fails is logged as an error response. In autopilot, the prompt is now logged on every iteration, since the agent is given it each time.
 - The browser tools no longer send a fixed, made-up user agent (Chrome 120 on a Mac) whatever the real browser was. A user agent that doesn't match the browser's other details (its platform, its features) is a common sign of a bot. With a window, Chromium now sends its own user agent, which is accurate. Headless, it sends what the same browser sends with a window, with this OS and the real version, instead of Chromium's headless one ("HeadlessChrome/..."), which sites also treat as a bot. Sites you're signed in to through the browser tools may ask you to confirm it's you once, because the browser now identifies itself differently.
 
 ## 1.2.1 (2026-12-28)

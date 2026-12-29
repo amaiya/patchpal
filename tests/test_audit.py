@@ -260,3 +260,68 @@ def test_file_tools_can_write_similar_repo_paths(fake_home, relative):
     target = common.REPO_ROOT / relative
     file_writing.write_file(str(target), "x = 1\n")
     assert target.read_text() == "x = 1\n"
+
+
+def _events(log_file):
+    entries = [json.loads(line.split(" - INFO - ", 1)[1]) for line in _lines(log_file)]
+    return [
+        (e["event_type"], e.get("prompt", e.get("response")), e.get("outcome")) for e in entries
+    ]
+
+
+@pytest.fixture(params=["function_calling", "react"])
+def agent(request, monkeypatch):
+    """Each agent class, without its constructor (no model, MCP servers or MEMORY.md):
+    only run() itself, with the turn replaced."""
+    from patchpal.agent.function_calling import PatchPalAgent
+    from patchpal.agent.react import ReActAgent
+
+    cls = PatchPalAgent if request.param == "function_calling" else ReActAgent
+    agent = object.__new__(cls)
+    agent.turns = []
+    monkeypatch.setattr(
+        cls, "_run", lambda self, msg, *args: self.turns.append(msg) or f"answer to {msg}"
+    )
+    return agent
+
+
+def test_agent_run_logs_prompt_and_response(audit_log, agent):
+    """agent.run() logs them itself, so Python SDK use (and anything built on it, like
+    patchpal-claw) gets the same record as the CLI, from either agent type."""
+    assert agent.run("Hello") == "answer to Hello" and agent.turns == ["Hello"]
+    assert _events(audit_log) == [
+        ("USER_PROMPT", "Hello", None),
+        ("AGENT_RESPONSE", "answer to Hello", "success"),
+    ]
+    agent.run("Execute this skill:\n\n<long text>", audit_prompt="/commit fast")
+    assert _events(audit_log)[2] == ("USER_PROMPT", "/commit fast", None)
+    [result] = audit.verify_audit_log(audit_log)
+    assert result["status"] in ("ok", "incomplete")  # the chain holds; the session is open
+
+
+def test_audit_prompt_replaces_the_logged_prompt(audit_log):
+    """The CLI logs "/skill args" as typed, not the expanded skill instructions."""
+    audit.audited_run(lambda: "done", "Execute this skill:\n\n<long text>", "/commit fast")
+    assert _events(audit_log)[0] == ("USER_PROMPT", "/commit fast", None)
+
+
+def test_failed_run_logs_the_error_and_reraises(audit_log):
+    def boom():
+        raise RuntimeError("model down")
+
+    with pytest.raises(RuntimeError, match="model down"):
+        audit.audited_run(boom, "Hello")
+    assert _events(audit_log) == [
+        ("USER_PROMPT", "Hello", None),
+        ("AGENT_RESPONSE", "Error: model down", "error"),
+    ]
+
+
+def test_structured_output_is_logged_as_json(audit_log):
+    from pydantic import BaseModel
+
+    class Answer(BaseModel):
+        value: int
+
+    assert audit.audited_run(lambda: Answer(value=8), "5+3?") == Answer(value=8)
+    assert _events(audit_log)[1] == ("AGENT_RESPONSE", '{"value":8}', "success")

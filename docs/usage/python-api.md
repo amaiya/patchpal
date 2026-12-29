@@ -351,6 +351,7 @@ The hook belongs to one agent. A global LiteLLM callback, by contrast, can't tel
 - **Model flexibility**: Works with any LiteLLM-compatible model
 - **Token tracking**: Monitor API usage and costs in real-time
 - **Environment variables respected**: All `PATCHPAL_*` settings apply
+- **Audit logging**: Each `agent.run()` logs its prompt and response to the [audit log](../safety.md#audit-logging), along with the tool calls, as the CLI does
 
 ## PatchPal vs. Other Agent Frameworks
 

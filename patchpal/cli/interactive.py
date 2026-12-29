@@ -1654,18 +1654,12 @@ Supported models: Any LiteLLM-supported model
                     if skill_args:
                         prompt += f"\n\nArguments: {skill_args}"
 
-                    # Log skill invocation to audit log with hash-chaining
-                    try:
-                        from patchpal.tools.audit import log_user_prompt
-
-                        log_user_prompt(f"/{skill_name} {skill_args}")
-                    except Exception:
-                        # Fallback to old-style logging if audit fails
-                        audit_logger.info(
-                            _sanitize_for_logging(f"USER_PROMPT: /{skill_name} {skill_args}")
-                        )
-
-                    result = agent.run(prompt, max_iterations=max_iterations)
+                    # The audit log records what was typed, not the expanded skill
+                    result = agent.run(
+                        prompt,
+                        max_iterations=max_iterations,
+                        audit_prompt=f"/{skill_name} {skill_args}".rstrip(),
+                    )
 
                     # Reset operation counter after each conversation turn
                     # This allows long sessions without hitting the global limit
@@ -1688,30 +1682,12 @@ Supported models: Any LiteLLM-supported model
             # Run the agent (Ctrl-C here will interrupt agent, not exit)
             try:
                 print()  # Add blank line before agent output
-                # Log user prompt to audit log with hash-chaining
-                try:
-                    from patchpal.tools.audit import log_user_prompt
-
-                    log_user_prompt(user_input)
-                except Exception:
-                    # Fallback to old-style logging if audit fails (flatten line breaks so a
-                    # multi-line prompt can't forge extra plain-text log lines)
-                    flat_input = user_input.replace("\n", " ")
-                    audit_logger.info(_sanitize_for_logging(f"USER_PROMPT: {flat_input}"))
-
+                # agent.run() logs the prompt and the response to the audit log
                 result = agent.run(user_input, max_iterations=max_iterations)
 
                 # Reset operation counter after each conversation turn
                 # This allows long sessions without hitting the global limit
                 reset_operation_counter()
-
-                # Log agent response to audit log with hash-chaining
-                try:
-                    from patchpal.tools.audit import log_agent_response
-
-                    log_agent_response(result, success=True)
-                except Exception:
-                    pass  # Don't fail if audit logging fails
 
                 print("\n" + "=" * 80)
                 print("\033[1;32mAgent:\033[0m")

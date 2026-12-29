@@ -395,6 +395,8 @@ The information above is from {name} ({info["location_note"]}) and persists acro
         max_iterations: int = 100,
         output_type: Any = None,
         max_output_retries: Optional[int] = None,
+        *,
+        audit_prompt: Optional[str] = None,
     ) -> Any:
         """Run the agent on a user message.
 
@@ -406,6 +408,8 @@ The information above is from {name} ({info["location_note"]}) and persists acro
                 validated, and returned as an instance of this type.
             max_output_retries: Retries after a validation failure when ``output_type``
                 is set (default: 2). Each retry sends the validation error to the model.
+            audit_prompt: What to record as the prompt in the audit log, if not
+                ``user_message`` (e.g. the "/skill args" the user typed)
 
         Returns:
             The agent's final answer (str), or a validated ``output_type`` instance
@@ -414,6 +418,21 @@ The information above is from {name} ({info["location_note"]}) and persists acro
             OutputValidationError: If ``output_type`` is set and the final answer still
                 doesn't validate after all retries
         """
+        from patchpal.tools.audit import audited_run
+
+        return audited_run(
+            lambda: self._run(user_message, max_iterations, output_type, max_output_retries),
+            user_message,
+            audit_prompt,
+        )
+
+    def _run(
+        self,
+        user_message: str,
+        max_iterations: int,
+        output_type: Any,
+        max_output_retries: Optional[int],
+    ) -> Any:
         if output_type is None:
             return self._run_turn(user_message, max_iterations)
 
