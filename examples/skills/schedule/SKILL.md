@@ -1,6 +1,6 @@
 ---
 name: schedule
-description: Schedule reminders and recurring or one-off unattended PatchPal agent jobs on Linux with cron, or start an agent job now in the background and get notified when it's done, e.g. "remind me at 3pm to push the branch", "every weekday at 9 summarize new issues into the notebook", "run the tests and fix failures in the background, tell me when it's done". Also lists, stops, tests and removes jobs. Agent jobs run patchpal-autopilot inside patchpal-sandbox with the network restricted. Results go to the repo's NOTEBOOK.md, else CLAW.md, else SCHEDULED.md. Use when the user asks to schedule, remind, repeat, run something later, periodically or in the background (in a container or sandbox), or to see, stop or cancel jobs.
+description: Schedule reminders and recurring or one-off unattended PatchPal agent jobs on Linux with cron, or start an agent job now in the background and get notified when it's done, e.g. "remind me at 3pm to push the branch", "every weekday at 9 summarize new issues into the worklog", "run the tests and fix failures in the background, tell me when it's done". Also lists, stops, tests and removes jobs. Agent jobs run patchpal-autopilot inside patchpal-sandbox with the network restricted. Results go to the repo's WORKLOG.md, else CLAW.md, else SCHEDULED.md. Use when the user asks to schedule, remind, repeat, run something later, periodically or in the background (in a container or sandbox), or to see, stop or cancel jobs.
 ---
 
 # Schedule
@@ -35,13 +35,13 @@ S=~/.patchpal/skills/schedule/scripts/schedule.py
 python "$S" add push-branch --at "2026-12-30 15:00" --remind "Push the feature branch"
 python "$S" add standup --cron "0 9 * * 1-5" --remind "Post standup notes"
 python "$S" add nightly-issues --cron "0 7 * * *" --repo . \
-  --prompt "Read data/issues.md and summarize issues added since the last entry for nightly-issues in NOTEBOOK.md."
+  --prompt "Read data/issues.md and summarize issues added since the last entry for nightly-issues in WORKLOG.md."
 python "$S" start fix-tests --repo . \
   --prompt "Run pytest, fix any failures in src/parser.py without changing the tests, and record what you changed."
 ```
 
 - **Schedule (`add`):** `--cron` (5 fields or `@daily`/`@hourly`/...) or `--at "YYYY-MM-DD HH:MM"` for a one-off, which removes itself from the crontab after it runs. There's no minimum interval, but keep agent jobs hourly or slower unless the user insists: each run costs model calls.
-- **Results file:** `NOTEBOOK.md`, else `CLAW.md`, else `SCHEDULED.md` in the repo root, picked once when the job is created (`--log-file` overrides). A notebook created later isn't picked up until the job is recreated with `--replace`. Entries are appended to the end of the file.
+- **Results file:** `WORKLOG.md`, else `CLAW.md`, else `SCHEDULED.md` in the repo root, picked once when the job is created (`--log-file` overrides). A worklog created later isn't picked up until the job is recreated with `--replace`. Entries are appended to the end of the file.
 - **Network:** agent jobs can reach only the model's API. Add hosts the task needs with `--allow-url https://host` (repeatable). `--open-network` removes the restriction; use it only if the user explicitly asks.
 - **Desktop notifications** are on by default: reminders always notify, scheduled agent jobs only when they fail (successful results go to the results file), and background jobs when they finish either way. On WSL this is a Windows pop-up that stays until dismissed, so it shows even when Windows notifications are turned off. On other Linux desktops it uses `notify-send` (package `libnotify-bin`). `--no-notify` turns them off. If a notification can't be shown, the reason is in `runs.log`.
 - **Other channels:** for a reminder delivered somewhere else as well, set `--notify-cmd`; the reminder text is appended as the last argument. Email, Slack and similar need the user to supply the command and credentials. For agent jobs, a notify step can be part of the prompt only if `--allow-url` permits the host.
@@ -66,4 +66,4 @@ The script appends a `FAILED` entry to the results file. Read `~/.patchpal/sched
 
 ## Reply
 
-Say what was scheduled or started (with the schedule in plain words and as cron), where results will appear, and how to check (`list`), stop (`stop ID`) or cancel it (`remove ID`). If the repo has a notebook, add a line to its Resuming or Log noting the job, so later sessions know it exists.
+Say what was scheduled or started (with the schedule in plain words and as cron), where results will appear, and how to check (`list`), stop (`stop ID`) or cancel it (`remove ID`). If the repo has a worklog, add a line to its Resuming or Log noting the job, so later sessions know it exists.

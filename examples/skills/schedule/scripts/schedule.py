@@ -9,7 +9,7 @@
     schedule.py remove ID
     schedule.py run ID        # what cron calls; run it by hand to test a job now
 
-Reminders append a dated entry to the repo's log file (its notebook if it has one) and show a
+Reminders append a dated entry to the repo's log file (its worklog if it has one) and show a
 desktop notification. Agent jobs run `patchpal-autopilot` inside `patchpal-sandbox` with the
 network restricted to the model's API, and the agent records its result in the log file.
 Scheduled agent jobs notify when they fail; started jobs notify when they finish either way.
@@ -39,7 +39,7 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 CRON_RE = re.compile(
     r"^(@(hourly|daily|weekly|monthly|yearly|annually)|[A-Za-z0-9*,/-]+( [A-Za-z0-9*,/-]+){4})$"
 )
-NOTEBOOK_NAMES = ("NOTEBOOK.md", "CLAW.md")
+WORKLOG_NAMES = ("WORKLOG.md", "CLAW.md")
 DEFAULT_LOG = "SCHEDULED.md"
 WSL_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 # (max autopilot iterations, timeout in minutes) for scheduled and started agent jobs
@@ -168,14 +168,14 @@ def parse_schedule(args) -> tuple[str, bool]:
 
 
 def default_log_file(repo: Path) -> str:
-    for name in NOTEBOOK_NAMES:
+    for name in WORKLOG_NAMES:
         if (repo / name).is_file():
             return name
     return DEFAULT_LOG
 
 
 def agent_prompt(job_id: str, task: str, log_file: str, started: bool) -> str:
-    rules = f" Follow the rules in `{log_file}`." if log_file in NOTEBOOK_NAMES else ""
+    rules = f" Follow the rules in `{log_file}`." if log_file in WORKLOG_NAMES else ""
     what = "background job" if started else "scheduled job"
     return f"""{task.strip()}
 
@@ -623,7 +623,7 @@ def add_common_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("id", help="short name, e.g. daily-issues")
     p.add_argument("--repo", default=".", help="repo the job works in (default: current dir)")
     p.add_argument(
-        "--log-file", help="results file, relative to the repo (default: notebook or SCHEDULED.md)"
+        "--log-file", help="results file, relative to the repo (default: worklog or SCHEDULED.md)"
     )
     p.add_argument("--replace", action="store_true", help="overwrite a job with the same ID")
 
