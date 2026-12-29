@@ -15,7 +15,7 @@ Most recent releases are shown at the top. Each release shows:
 - N/A
 
 ### fixed:
-- N/A
+- The browser tools no longer send a fixed, made-up user agent (Chrome 120 on a Mac) whatever the real browser was. A user agent that doesn't match the browser's other details (its platform, its features) is a common sign of a bot. With a window, Chromium now sends its own user agent, which is accurate. Headless, it sends what the same browser sends with a window, with this OS and the real version, instead of Chromium's headless one ("HeadlessChrome/..."), which sites also treat as a bot. Sites you're signed in to through the browser tools may ask you to confirm it's you once, because the browser now identifies itself differently.
 
 ## 1.2.1 (2026-12-28)
 

@@ -24,6 +24,50 @@ except ImportError:
 
 from patchpal.tools.common import _get_permission_manager, _operation_limiter
 
+# The OS part of Chrome's user agent. Chrome freezes it per platform (user-agent
+# reduction), so these are what a real Chrome on each one sends, whatever the OS version
+# or CPU.
+_UA_PLATFORMS = {
+    "linux": "X11; Linux x86_64",
+    "darwin": "Macintosh; Intel Mac OS X 10_15_7",
+    "win32": "Windows NT 10.0; Win64; x64",
+}
+
+
+def _chromium_major_version(executable: str) -> Optional[int]:
+    """Major version of a Chromium executable (`chrome --version`), or None."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            [executable, "--version"], capture_output=True, text=True, timeout=15
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"\b(\d+)\.\d+\.\d+\.\d+\b", out)
+    return int(match.group(1)) if match else None
+
+
+def _windowed_user_agent(chromium) -> Optional[str]:
+    """The user agent Playwright's Chromium sends when it has a window, for headless runs.
+
+    Headless Chromium sends "HeadlessChrome/<full version>"; with a window it sends
+    "Chrome/<major>.0.0.0" with this OS. None (keep Chromium's own) if the version or the
+    platform isn't known."""
+    import sys
+
+    platform = next((v for k, v in _UA_PLATFORMS.items() if sys.platform.startswith(k)), None)
+    try:
+        version = _chromium_major_version(chromium.executable_path)
+    except Exception:
+        version = None
+    if not platform or not version:
+        return None
+    return (
+        f"Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) "
+        f"Chrome/{version}.0.0.0 Safari/537.36"
+    )
+
 
 def _dismiss_modals(page: Page):
     """Automatically dismiss common modal overlays that block interaction.
@@ -235,22 +279,28 @@ class _BrowserState:
             user_data_dir = Path.home() / ".patchpal" / "browser_profile"
             user_data_dir.mkdir(parents=True, exist_ok=True)
 
+            # Visible by default so the user can watch; headless where there's no display
+            # (servers, containers): PATCHPAL_BROWSER_HEADLESS=true
+            headless = config.BROWSER_HEADLESS
+            launch_options = dict(
+                headless=headless,
+                args=[
+                    "--disable-blink-features=AutomationControlled",  # Anti-detection
+                ],
+                viewport={"width": 1280, "height": 900},
+                ignore_https_errors=ignore_https_errors,
+            )
+            # With a window, Chromium's own user agent is accurate (this OS, this
+            # version), so it's left alone. Headless Chromium says "HeadlessChrome",
+            # which sites treat as a bot; send what the same browser sends with a window.
+            if headless:
+                user_agent = _windowed_user_agent(cls._playwright.chromium)
+                if user_agent:
+                    launch_options["user_agent"] = user_agent
+
             try:
                 cls._context = cls._playwright.chromium.launch_persistent_context(
-                    str(user_data_dir),
-                    # Visible by default so the user can watch; headless where there's
-                    # no display (servers, containers): PATCHPAL_BROWSER_HEADLESS=true
-                    headless=config.BROWSER_HEADLESS,
-                    args=[
-                        "--disable-blink-features=AutomationControlled",  # Anti-detection
-                    ],
-                    viewport={"width": 1280, "height": 900},
-                    user_agent=(
-                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/120.0.0.0 Safari/537.36"
-                    ),
-                    ignore_https_errors=ignore_https_errors,
+                    str(user_data_dir), **launch_options
                 )
                 # With persistent context, we get pages directly (no separate browser object)
                 cls._browser = None
