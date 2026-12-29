@@ -85,7 +85,10 @@ def run_find(pattern, depth=None, path=None):
     out = find_tool.find(pattern, path=path, max_depth=depth)
     if out.startswith("No files found matching pattern"):
         return set()
-    return {line for line in out.splitlines() if line and not line.startswith("[")}
+    # find() prints OS paths (sub\a.py on Windows); compare with forward slashes
+    return {
+        line.replace("\\", "/") for line in out.splitlines() if line and not line.startswith("[")
+    }
 
 
 def visible(paths):
@@ -160,6 +163,42 @@ def test_trailing_slash_selects_directories_only(repo):
     assert run_find("sub/") == set()
 
 
+@pytest.mark.parametrize("pattern", ["/etc/passwd", "\\etc\\*", "//server/share/*"])
+@pytest.mark.parametrize("depth", [None, 3])
+def test_absolute_patterns_are_rejected(repo, pattern, depth):
+    with pytest.raises(ValueError, match="Absolute patterns are not supported"):
+        run_find(pattern, depth=depth)
+
+
+@pytest.mark.parametrize("pattern", ["C:/Users/*", "c:secret.txt", "sub/D:/x/*", "C:\\x\\*"])
+def test_drive_letter_patterns_are_rejected_with_windows_paths(monkeypatch, pattern):
+    # On Windows, os.path.join(root, "C:") restarts at drive C:, so any segment
+    # with a drive letter would leave the search directory. Use ntpath's rules
+    # so this runs on every platform.
+    import ntpath
+
+    monkeypatch.setattr(find_tool.os.path, "splitdrive", ntpath.splitdrive)
+    with pytest.raises(ValueError, match="Absolute patterns are not supported"):
+        find_tool._reject_absolute_pattern(pattern)
+    find_tool._reject_absolute_pattern("sub/**/*.py")  # relative patterns pass
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters only exist on Windows")
+def test_drive_letter_pattern_is_rejected_on_windows(repo):
+    drive = os.path.splitdrive(str(repo))[0]
+    with pytest.raises(ValueError, match="Absolute patterns are not supported"):
+        run_find(f"{drive}/*")
+
+
+def test_literal_folder_names_match_case_exactly(repo):
+    # isdir() ignores case on Windows and macOS; the match must not
+    for depth in (None, 3):
+        assert run_find("Sub/*.py", depth=depth) == set()
+        assert run_find("SUB/a.py", depth=depth) == set()
+        assert run_find("sub/A.py", depth=depth) == set()
+        assert run_find("sub/a.py", depth=depth) == {"sub/a.py"}
+
+
 HIDDEN_INSIDE = [".git/objects/ab/object", ".venv/lib/pkg.py", "sub/.cache/nested/data"]
 
 
@@ -181,7 +220,7 @@ def test_hidden_folders_inside_project_stay_excluded(tmp_path, monkeypatch, pare
     use_root(monkeypatch, root)
     got = run_find("**/*", depth=5) | run_find("*", depth=5)
     assert got == {"top.py", "sub/a.py"}
-    walked = {str(p.relative_to(root)) for p in common.depth_limited_walk(root, 5)}
+    walked = {p.relative_to(root).as_posix() for p in common.depth_limited_walk(root, 5)}
     assert not any(w.startswith((".git/", ".venv/", "sub/.cache/")) for w in walked)
 
 
@@ -210,7 +249,7 @@ def test_hidden_parent_does_not_empty_repo_map(tmp_path, monkeypatch, parent, de
         return "Functions (1):"
 
     monkeypatch.setattr(repo_map, "code_structure", record_structure)
-    out = repo_map.get_repo_map(max_depth=depth)
+    out = repo_map.get_repo_map(max_depth=depth).replace("\\", "/")
     repo_map.clear_repo_map_cache()
     assert sorted(collected) == ["sub/nested.py", "top.py"], collected
     assert analyzed_count(out) == 2, out
@@ -220,19 +259,25 @@ def test_hidden_parent_does_not_empty_repo_map(tmp_path, monkeypatch, parent, de
 
 def make_symlink_tree(tmp_path):
     """real/inside.py and real/sub/deep.py, with linkdir -> real inside the repo
-    and outlink -> a folder outside the repo. sub/loop -> .. forms a loop."""
+    and outlink -> a folder outside the repo. real/loop -> .. forms a loop.
+
+    Skips the test where symlinks cannot be created (Windows without admin
+    rights or Developer Mode)."""
     root = tmp_path / "repo"
     (root / "real" / "sub").mkdir(parents=True)
     (root / "real" / "inside.py").write_text("x")
     (root / "real" / "sub" / "deep.py").write_text("x")
     (root / "other").mkdir()
     (root / "other" / "o.py").write_text("x")
-    os.symlink("real", root / "linkdir")
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "out.py").write_text("x")
-    os.symlink(outside, root / "outlink")
-    os.symlink("..", root / "real" / "loop")
+    try:
+        os.symlink("real", root / "linkdir")
+        os.symlink(outside, root / "outlink")
+        os.symlink("..", root / "real" / "loop")
+    except (OSError, NotImplementedError) as e:
+        pytest.skip(f"Cannot create symlinks here: {e}")
     return root
 
 

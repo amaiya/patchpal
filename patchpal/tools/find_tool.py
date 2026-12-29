@@ -34,6 +34,24 @@ def _split_glob(pattern: str) -> tuple[list[str], bool]:
     return segments, dir_only
 
 
+def _reject_absolute_pattern(pattern: str) -> None:
+    """Raise ValueError for patterns that would leave the search directory.
+
+    A leading slash (including UNC paths like //server/share) would otherwise
+    be dropped silently by _split_glob(). On Windows, os.path.join() restarts
+    at any segment with a drive letter ("C:"), so such a segment anywhere in
+    the pattern would move the search outside the search directory.
+    """
+    normalized = pattern.replace("\\", "/")
+    if normalized.startswith("/") or any(
+        os.path.splitdrive(seg)[0] for seg in normalized.split("/")
+    ):
+        raise ValueError(
+            f"Absolute patterns are not supported: {pattern!r}. "
+            "Use the 'path' argument to choose the search directory."
+        )
+
+
 def _segments_match(path_parts: tuple[str, ...], pattern_parts: list[str]) -> bool:
     """Match path segments against pattern segments, anchored at the start.
 
@@ -136,6 +154,10 @@ def _walk_pattern(directory: str, segments: list[str], out: list[str]) -> None:
     collects files, so results do not depend on the Python version.
     The walk applies the same segment rules as _segments_match(), so its
     files need no second matching pass.
+
+    Each "**" followed by more segments starts a walk of the remaining
+    pattern from every folder below it, so patterns with several "**"
+    (like "**/a/**/b/**/c") can be slow on very large trees.
     """
     if not segments:
         return
@@ -173,11 +195,25 @@ def _walk_pattern(directory: str, segments: list[str], out: list[str]) -> None:
             _walk_pattern(child, rest, out)
 
 
+def _has_entry(directory: str, name: str) -> bool:
+    """True if directory holds an entry named exactly name, case included.
+
+    os.path.isdir() and isfile() ignore case on Windows and macOS, which
+    would let "Src/*.py" match src/ (and print it as "Src/...") while
+    fnmatchcase() and the depth limited search would not.
+    """
+    try:
+        return name in os.listdir(directory)
+    except OSError:
+        return False
+
+
 def _unlimited_matches(search_dir: Path, pattern: str) -> list[Path]:
     """Return files matching an unlimited pattern, starting at the longest
     literal prefix so unrelated folders are not walked."""
     segments, dir_only = _split_glob(pattern)
     if dir_only:
+        # A trailing slash selects directories, and find() only returns files
         return []
     if not ("**" in pattern or "/" in pattern or "\\" in pattern):
         # Simple filename pattern: search recursively, like base glob("**/pattern")
@@ -187,6 +223,8 @@ def _unlimited_matches(search_dir: Path, pattern: str) -> list[Path]:
     start = str(search_dir)
     index = 0
     while index < len(segments) and _is_literal(segments[index]) and segments[index] != "..":
+        if not _has_entry(start, segments[index]):
+            return []
         start = os.path.join(start, segments[index])
         index += 1
     rest = segments[index:]
@@ -200,11 +238,6 @@ def _unlimited_matches(search_dir: Path, pattern: str) -> list[Path]:
         return []
     _walk_pattern(start, rest, out)
     return [Path(p) for p in dict.fromkeys(out)]
-
-
-def _glob_selects_directories_only(pattern: str) -> bool:
-    """True if the pattern ends with a slash, which selects directories."""
-    return _split_glob(pattern)[1]
 
 
 @require_permission_for_read(
@@ -231,6 +264,7 @@ def find(pattern: str = "**/*", path: Optional[str] = None, max_depth: Optional[
         Newline-separated list of matching file paths, sorted by modification time
     """
     _operation_limiter.check_limit(f"find({pattern})")
+    _reject_absolute_pattern(pattern)
 
     # Determine search directory
     if path:
@@ -254,15 +288,13 @@ def find(pattern: str = "**/*", path: Optional[str] = None, max_depth: Optional[
         # Depth-limited: walk tree and filter by pattern
         all_files = [p for p in depth_limited_walk(search_dir, max_depth) if p.is_file()]
         matches = [f for f in all_files if _matches_glob_pattern(f, search_dir, pattern)]
-    elif _glob_selects_directories_only(pattern):
-        # A trailing slash selects directories, and find() only returns files
-        matches = []
     else:
-        # Unlimited: walk only the folders the pattern can reach (hidden
-        # folders included, as Path.glob does) and apply the same matcher as
-        # the depth limited search, so both agree and results do not depend
-        # on the Python version (Path.glob changed how a trailing "**"
-        # treats files in 3.13).
+        # Unlimited: walk only the folders the pattern can reach and apply the
+        # same matching rules as the depth limited search, so both match the
+        # same paths and results do not depend on the Python version
+        # (Path.glob changed how a trailing "**" treats files in 3.13).
+        # The two still differ on hidden folders: the depth limited walk
+        # skips them, while this one enters them (as Path.glob does).
         matches = _unlimited_matches(search_dir, pattern)
 
     # Load gitignore patterns if .gitignore exists

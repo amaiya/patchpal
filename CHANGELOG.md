@@ -6,6 +6,21 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
+## 1.2.3 (TBD)
+
+### new:
+- N/A
+
+### changed:
+- `find` patterns now match letter case exactly on every platform. On Windows, `*.PY` no longer matches `foo.py`, and `Src/*.py` no longer matches files in `src/`.
+- `find` now refuses absolute patterns (`/etc/*`, `//server/share/*`, or on Windows any pattern with a drive letter like `C:/Users/*`) with an error that says to use the `path` argument instead. Before, on Windows, a drive letter in the pattern could make `find` list files outside the search folder. A leading `/` was ignored, so `/etc/passwd` searched `<repo>/etc/passwd`.
+
+### fixed:
+- `find` and `get_repo_map` no longer return nothing (or only top-level files) when the project is inside a hidden folder, such as `~/.config/project` (#90).
+- `find` patterns are now matched from the search folder, so `sub/*` no longer matches `other/sub/file.py`. `**` now matches zero or more folders anywhere in a pattern, so `**/*.py` includes top-level files and `src/**/test_*.py` includes `src/test_root.py`, including when `max_depth` is set. A trailing `**` (`src/**`) now returns the files below it on every Python version (#90).
+- `find` no longer returns files outside the search folder for patterns containing `..` (e.g. `../*`) (#90).
+- `find` without `max_depth` is faster: it only walks the folders the pattern can reach (#90).
+
 ## 1.2.2 (2026-12-29)
 
 ### new:

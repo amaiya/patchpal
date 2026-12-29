@@ -150,10 +150,10 @@ def get_repo_map(
         # Only look below the repository root: a hidden folder above the root
         # (for example ~/.config/project) must not hide the whole repository.
         try:
-            rel_parts = path.relative_to(REPO_ROOT).parts
+            rel_path = path.relative_to(REPO_ROOT)
         except ValueError:
             continue
-        if any(part.startswith(".") for part in rel_parts):
+        if any(part.startswith(".") for part in rel_path.parts):
             continue
 
         ext = path.suffix.lstrip(".")
@@ -161,12 +161,6 @@ def get_repo_map(
             continue
 
         if _is_gitignored(path, REPO_ROOT, gitignore_patterns):
-            continue
-
-        # Get relative path
-        try:
-            rel_path = path.relative_to(REPO_ROOT)
-        except ValueError:
             continue
 
         # Apply include/exclude patterns
