@@ -287,6 +287,7 @@ def cmd_add(args) -> None:
     print(f"Scheduled {job['kind']} {args.id}: {cron}{' (once)' if once else ''}")
     print(f"  repo:     {job['repo']}")
     print(f"  results:  {Path(job['repo']) / job['log_file']}")
+    print(f"  log:      {job_dir / 'runs.log'}")
     print(f"  job dir:  {job_dir}")
     if task is not None:
         print(f"  prompt:   {job_dir / 'prompt.md'}")
