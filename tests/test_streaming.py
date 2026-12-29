@@ -476,6 +476,7 @@ def test_renderer_does_not_draw_while_paused(capsys):
     from patchpal.cli.streaming import StreamRenderer
 
     renderer = StreamRenderer()
+    renderer._is_tty = True  # captured stdout isn't a terminal; draw as if it were
     renderer.pause()
     capsys.readouterr()
     renderer._render()

@@ -5,6 +5,7 @@ Provides visual feedback during LLM API calls to show that generation is active.
 Inspired by kon's streaming implementation.
 """
 
+import sys
 import threading
 import time
 from typing import Optional
@@ -75,6 +76,12 @@ class StreamRenderer:
         # The lock keeps the spinner thread from writing in the middle of other output.
         self._paused = False
         self._lock = threading.Lock()
+        # The spinner redraws a line with \r and ANSI codes, which only makes sense on a
+        # terminal. When stdout is a file or pipe (logs, containers), draw nothing.
+        try:
+            self._is_tty = sys.stdout.isatty()
+        except (AttributeError, ValueError):
+            self._is_tty = False
 
     def pause(self):
         """Stop drawing the spinner and clear its line, so other text can be printed."""
@@ -155,6 +162,8 @@ class StreamRenderer:
 
     def _render(self):
         """Render the current status line."""
+        if not self._is_tty:
+            return
         # Build status message
         spinner = self.SPINNER_FRAMES[self._spinner_index]
         self._spinner_index = (self._spinner_index + 1) % len(self.SPINNER_FRAMES)
@@ -188,6 +197,8 @@ class StreamRenderer:
 
     def _clear_line(self):
         """Clear the current line."""
+        if not self._is_tty:
+            return
         # Move to start of line and clear to end
         print("\r\033[K", end="", flush=True)
 
