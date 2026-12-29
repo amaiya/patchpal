@@ -6,7 +6,7 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.2.3 (TBD)
+## 1.2.3 (2026-12-29)
 
 ### new:
 - N/A
