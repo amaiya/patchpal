@@ -56,11 +56,28 @@ def die(msg: str) -> None:
     sys.exit(1)
 
 
+def in_container() -> bool:
+    # Podman creates /run/.containerenv and Docker /.dockerenv in every container
+    return os.path.exists("/run/.containerenv") or os.path.exists("/.dockerenv")
+
+
+def require_host() -> None:
+    if in_container():
+        die(
+            "this is running inside a container (e.g. patchpal-sandbox), where there is no "
+            "cron and ~/.patchpal is read-only. Scheduling must be set up on the host: run "
+            "the same command in a terminal outside the container."
+        )
+
+
 # --- crontab -----------------------------------------------------------------------------
 
 
 def read_crontab() -> list[str]:
-    r = subprocess.run(crontab_cmd() + ["-l"], capture_output=True, text=True)
+    try:
+        r = subprocess.run(crontab_cmd() + ["-l"], capture_output=True, text=True)
+    except FileNotFoundError:
+        die("crontab not found (install cron, e.g. `sudo apt install cron`)")
     if r.returncode != 0:
         if "no crontab" in (r.stderr + r.stdout).lower():
             return []
@@ -118,6 +135,7 @@ Then end your reply with COMPLETE.
 
 
 def cmd_add(args) -> None:
+    require_host()
     if not ID_RE.match(args.id):
         die("ID must be lowercase letters, digits and dashes (e.g. daily-issues)")
     repo = Path(args.repo).expanduser().resolve()
@@ -218,6 +236,7 @@ def save_job(job: dict) -> None:
 
 
 def cmd_list(args) -> None:
+    require_host()
     installed = {line.rsplit(MARK, 1)[1] for line in read_crontab() if MARK in line}
     jobs = sorted(state_dir().glob("*/job.json")) if state_dir().is_dir() else []
     if not jobs and not installed:
@@ -244,6 +263,7 @@ def cmd_list(args) -> None:
 
 
 def cmd_remove(args) -> None:
+    require_host()
     lines = read_crontab()
     remaining = without_job(lines, args.id)
     if len(remaining) != len(lines):

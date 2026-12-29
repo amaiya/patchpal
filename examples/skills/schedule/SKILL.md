@@ -9,7 +9,7 @@ description: Schedule reminders and recurring or one-off unattended PatchPal age
 
 ## Before scheduling
 
-- **Run on the host.** cron isn't available inside `patchpal-sandbox`. Check that `crontab -l` works (an error saying there's no crontab yet is fine).
+- **Run on the host.** Inside a container such as `patchpal-sandbox` there is no cron and `~/.patchpal` is read-only, and the script refuses to run. This is deliberate: a sandboxed agent must not be able to create jobs that run on the host. If you are in a container, **don't look for a workaround** (another scheduler, a writable mount, a background loop). Give the user the exact `schedule.py` command to run in a terminal on the host. On the host, check that `crontab -l` works (an error saying there's no crontab yet is fine).
 - **Agent jobs need** `patchpal-sandbox` and Podman or Docker. The script refuses to add one without them.
 - **Agent jobs need API keys.** Cron doesn't see the user's shell environment. Keys go in `~/.patchpal/schedule/.env` (`KEY=value` lines, `chmod 600`) or a file passed with `--env-file`. **The user creates this file; never read or write it yourself.** If the script warns that there is no env file, tell the user.
 
