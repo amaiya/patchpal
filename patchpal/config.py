@@ -425,22 +425,6 @@ class Config:
         """Skip autopilot confirmation prompt (for CI/CD) (default: false)."""
         return os.getenv("PATCHPAL_AUTOPILOT_CONFIRMED") == "true"
 
-    # ============================================================================
-    # Sandbox
-    # ============================================================================
-
-    @property
-    def SANDBOX_ALLOW_WEAK_DNS_FILTER(self) -> bool:
-        """Let the sandbox firewall run without its DNS-exfiltration rules (default: false).
-
-        Those rules need the iptables "string" and "length" matches, which some kernels
-        (e.g., the stock WSL2 kernel) don't include. By default the sandbox refuses to
-        start on such kernels. When enabled, it skips only those rules with a warning;
-        the default-drop policy, URL allowlist, and resolver pinning still apply, but
-        data could still leak through ordinary DNS lookups to a domain someone controls.
-        """
-        return _get_env_bool("PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER", "false")
-
 
 # Singleton instance
 config = Config()

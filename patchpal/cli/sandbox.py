@@ -325,9 +325,7 @@ def detect_llm_endpoints_from_env():
     return list(set(detected_urls))
 
 
-def build_network_restriction_script(
-    allowed_urls, test_mode=False, block_dns_exfil=True, allow_weak_dns_filter=None
-):
+def build_network_restriction_script(allowed_urls, test_mode=False, block_dns_exfil=True):
     """Build bash script to configure iptables firewall for network restrictions.
 
     Args:
@@ -335,16 +333,7 @@ def build_network_restriction_script(
         test_mode: Whether to test restrictions and exit
         block_dns_exfil: Whether to block DNS record types used for exfiltration (default: True)
                         Blocks TXT, NULL, SRV records and large DNS queries
-        allow_weak_dns_filter: What to do if the kernel lacks the iptables "string"/"length"
-                        matches the DNS-exfiltration rules need (e.g., stock WSL2). False:
-                        the script exits with an error. True: it skips just those rules
-                        with a warning. None (default): use
-                        PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER.
     """
-    if allow_weak_dns_filter is None:
-        from patchpal.config import config
-
-        allow_weak_dns_filter = config.SANDBOX_ALLOW_WEAK_DNS_FILTER
     script = """
 echo "=== Pre-downloading required data (before network restrictions) ==="
 
@@ -485,45 +474,9 @@ add_dns_exfil_rules() {
     $T -A OUTPUT -p udp --dport 53 -m length --length 150:65535 -j DROP
     $T -A OUTPUT -p tcp --dport 53 -m length --length 150:65535 -j DROP
 }
-
-# The rules above need the kernel's xt_string and xt_length matches. Some kernels leave
-# them out (e.g., the stock WSL2 kernel), and the first rule would then fail with an
-# unhelpful "RULE_APPEND failed". Try both in a scratch chain first.
-dns_exfil_matches_supported() {
-    local ok=0
-    iptables -N PATCHPAL_PROBE > /dev/null 2>&1 || return 1
-    iptables -A PATCHPAL_PROBE -p udp -m string --hex-string "|00 10|" --algo bm -j RETURN > /dev/null 2>&1 || ok=1
-    iptables -A PATCHPAL_PROBE -p udp -m length --length 150:65535 -j RETURN > /dev/null 2>&1 || ok=1
-    iptables -F PATCHPAL_PROBE > /dev/null 2>&1 || true
-    iptables -X PATCHPAL_PROBE > /dev/null 2>&1 || true
-    return $ok
-}
-"""
-        script += f"""
-ALLOW_WEAK_DNS_FILTER={1 if allow_weak_dns_filter else 0}
-"""
-        script += """
-if dns_exfil_matches_supported; then
-    echo "Blocking DNS record types used for data exfiltration..."
-    add_dns_exfil_rules iptables
-    echo "✓ DNS exfiltration protections active (TXT/NULL/SRV/LARGE queries blocked)"
-elif [ "$ALLOW_WEAK_DNS_FILTER" = 1 ]; then
-    add_dns_exfil_rules() { :; }
-    echo "⚠️  WARNING: This kernel lacks the iptables 'string'/'length' matches"
-    echo "   (CONFIG_NETFILTER_XT_MATCH_STRING / CONFIG_NETFILTER_XT_MATCH_LENGTH)."
-    echo "   DNS-exfiltration rules are SKIPPED because PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER"
-    echo "   is set. The allowlist and default-drop still apply, but data could leak"
-    echo "   through ordinary DNS lookups to a domain someone controls."
-else
-    echo "❌ ERROR: This kernel lacks the iptables 'string'/'length' matches"
-    echo "   (CONFIG_NETFILTER_XT_MATCH_STRING / CONFIG_NETFILTER_XT_MATCH_LENGTH),"
-    echo "   which the DNS-exfiltration rules need. The stock WSL2 kernel leaves them out."
-    echo "   Options:"
-    echo "     - Use a kernel with both options enabled (on WSL2: kernel= in .wslconfig)"
-    echo "     - Set PATCHPAL_SANDBOX_ALLOW_WEAK_DNS_FILTER=true to run without just those"
-    echo "       rules (the allowlist and default-drop still apply)"
-    exit 1
-fi
+echo "Blocking DNS record types used for data exfiltration..."
+add_dns_exfil_rules iptables
+echo "✓ DNS exfiltration protections active (TXT/NULL/SRV/LARGE queries blocked)"
 """
 
     script += """
