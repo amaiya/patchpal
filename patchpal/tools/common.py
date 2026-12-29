@@ -90,7 +90,7 @@ def depth_limited_walk(root_dir: Path, max_depth: int):
             for item in current_dir.iterdir():
                 yield item
                 # Only recurse if we haven't reached max depth and it's a directory
-                if item.is_dir() and not any(part.startswith(".") for part in item.parts):
+                if item.is_dir() and not item.name.startswith("."):
                     if current_depth < max_depth:  # Check before recursing
                         yield from _walk(item, current_depth + 1)
         except (PermissionError, OSError):
