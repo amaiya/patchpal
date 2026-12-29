@@ -1,6 +1,6 @@
 """PatchPal - A Python-native coding agent harness for regulated environments."""
 
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 
 import logging
 
