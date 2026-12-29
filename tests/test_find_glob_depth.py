@@ -201,7 +201,18 @@ def test_hidden_parent_does_not_empty_repo_map(tmp_path, monkeypatch, parent, de
     (root / ".hidden_pkg" / "secret.py").write_text("def secret():\n    pass\n")
     use_root(monkeypatch, root)
     repo_map.clear_repo_map_cache()
+    collected = []
+
+    # Record the files that get_repo_map collects, independently of whether
+    # tree-sitter parsing is available in this environment.
+    def record_structure(file_path, max_symbols=20, _internal_call=False):
+        collected.append(Path(file_path).as_posix())
+        return "Functions (1):"
+
+    monkeypatch.setattr(repo_map, "code_structure", record_structure)
     out = repo_map.get_repo_map(max_depth=depth)
+    repo_map.clear_repo_map_cache()
+    assert sorted(collected) == ["sub/nested.py", "top.py"], collected
     assert analyzed_count(out) == 2, out
     assert "top.py" in out and "sub/nested.py" in out
     assert "secret.py" not in out
