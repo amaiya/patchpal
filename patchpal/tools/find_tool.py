@@ -21,8 +21,47 @@ MAX_RESULTS = 100
 MAX_OUTPUT_BYTES = 50 * 1024
 
 
+def _split_glob(pattern: str) -> tuple[list[str], bool]:
+    """Split a glob into path segments, normalized the way Path.glob() reads it.
+
+    Backslashes become separators, empty segments ("a//b") and "." segments
+    ("./a") are dropped, and a trailing slash is reported separately because
+    it restricts the match to directories.
+    """
+    pattern = pattern.replace("\\", "/")
+    dir_only = pattern.endswith("/")
+    segments = [seg for seg in pattern.split("/") if seg not in ("", ".")]
+    return segments, dir_only
+
+
+def _segments_match(path_parts: tuple[str, ...], pattern_parts: list[str]) -> bool:
+    """Match path segments against pattern segments, anchored at the start.
+
+    A "**" segment matches zero or more path segments, anywhere in the
+    pattern. Every other segment is matched with fnmatch.
+    """
+    # reachable[j] is True when the pattern segments so far can match path_parts[:j]
+    reachable = [True] + [False] * len(path_parts)
+    for seg in pattern_parts:
+        if seg == "**":
+            for j in range(1, len(path_parts) + 1):
+                reachable[j] = reachable[j] or reachable[j - 1]
+        else:
+            nxt = [False] * (len(path_parts) + 1)
+            for j in range(1, len(path_parts) + 1):
+                nxt[j] = reachable[j - 1] and fnmatch.fnmatchcase(path_parts[j - 1], seg)
+            reachable = nxt
+    return reachable[len(path_parts)]
+
+
 def _matches_glob_pattern(file_path: Path, search_dir: Path, pattern: str) -> bool:
     """Check if a file matches a glob pattern.
+
+    The pattern is anchored at search_dir, like Path.glob(), so "sub/*" only
+    matches files directly inside search_dir/sub. "**" matches zero or more
+    directories anywhere in the pattern, so "**/*.py" includes top level
+    files and "src/**/test_*.py" includes src/test_root.py. Works the same on
+    Python 3.10 and later, without pathlib's full_match().
 
     Args:
         file_path: Absolute path to the file
@@ -37,12 +76,135 @@ def _matches_glob_pattern(file_path: Path, search_dir: Path, pattern: str) -> bo
     except ValueError:
         return False
 
+    segments, dir_only = _split_glob(pattern)
+    if dir_only:
+        # A trailing slash selects directories, and find() only returns files
+        return False
+
     # Match against relative path for patterns with directory structure
     if "**" in pattern or "/" in pattern or "\\" in pattern:
-        return rel_path.match(pattern)
+        return _segments_match(rel_path.parts, segments)
     else:
         # Match against just the filename for simple patterns
-        return Path(file_path.name).match(pattern)
+        return fnmatch.fnmatchcase(file_path.name, pattern)
+
+
+def _is_literal(segment: str) -> bool:
+    """True if a pattern segment names one entry exactly (no wildcards)."""
+    return segment != "**" and not any(ch in segment for ch in "*?[")
+
+
+def _scan(directory: str) -> list[os.DirEntry[str]]:
+    """List a directory, returning an empty list if it cannot be read."""
+    try:
+        with os.scandir(directory) as it:
+            return list(it)
+    except OSError:
+        return []
+
+
+def _is_dir(entry: os.DirEntry[str]) -> bool:
+    try:
+        return bool(entry.is_dir())  # follows symlinks, like Path.glob()
+    except OSError:
+        return False
+
+
+def _is_real_dir(entry: os.DirEntry[str]) -> bool:
+    try:
+        # "**" does not descend into symlinked folders, like Path.glob()
+        return bool(entry.is_dir(follow_symlinks=False))
+    except OSError:
+        return False
+
+
+def _is_file(entry: os.DirEntry[str]) -> bool:
+    try:
+        return bool(entry.is_file())  # follows symlinks, like Path.is_file()
+    except OSError:
+        return False
+
+
+def _walk_pattern(directory: str, segments: list[str], out: list[str]) -> None:
+    """Collect files that the pattern segments select below directory.
+
+    Symlink behavior follows Path.glob(): a folder reached through a literal
+    or wildcard segment is entered even when it is a symlink, while "**"
+    only descends into real folders. Because "**" never follows symlinks and
+    every other segment consumes one pattern segment, symlink loops end.
+    Unlike Path.glob() on Python 3.12 and earlier, a trailing "**" also
+    collects files, so results do not depend on the Python version.
+    The walk applies the same segment rules as _segments_match(), so its
+    files need no second matching pass.
+    """
+    if not segments:
+        return
+    seg = segments[0]
+    rest = segments[1:]
+    if seg == "**":
+        while rest and rest[0] == "**":
+            rest = rest[1:]
+        stack = [directory]
+        while stack:
+            current = stack.pop()
+            if rest:
+                _walk_pattern(current, rest, out)
+            else:
+                # Trailing "**" selects every file below, at any depth
+                for entry in _scan(current):
+                    if _is_real_dir(entry):
+                        stack.append(entry.path)
+                    elif _is_file(entry):
+                        out.append(entry.path)
+                continue
+            for entry in _scan(current):
+                if _is_real_dir(entry):
+                    stack.append(entry.path)
+        return
+    trailing_stars = bool(rest) and all(part == "**" for part in rest)
+    for entry in _scan(directory):
+        if not fnmatch.fnmatchcase(entry.name, seg):
+            continue
+        child = entry.path
+        if not rest or trailing_stars:
+            if _is_file(entry):
+                out.append(child)
+        if rest and _is_dir(entry):
+            _walk_pattern(child, rest, out)
+
+
+def _unlimited_matches(search_dir: Path, pattern: str) -> list[Path]:
+    """Return files matching an unlimited pattern, starting at the longest
+    literal prefix so unrelated folders are not walked."""
+    segments, dir_only = _split_glob(pattern)
+    if dir_only:
+        return []
+    if not ("**" in pattern or "/" in pattern or "\\" in pattern):
+        # Simple filename pattern: search recursively, like base glob("**/pattern")
+        segments = ["**"] + segments
+    if not segments:
+        return []
+    start = str(search_dir)
+    index = 0
+    while index < len(segments) and _is_literal(segments[index]) and segments[index] != "..":
+        start = os.path.join(start, segments[index])
+        index += 1
+    rest = segments[index:]
+    out: list[str] = []
+    if not rest:
+        # The pattern names one file exactly
+        if os.path.isfile(start):
+            out.append(start)
+        return [Path(p) for p in out]
+    if index and not os.path.isdir(start):
+        return []
+    _walk_pattern(start, rest, out)
+    return [Path(p) for p in dict.fromkeys(out)]
+
+
+def _glob_selects_directories_only(pattern: str) -> bool:
+    """True if the pattern ends with a slash, which selects directories."""
+    return _split_glob(pattern)[1]
 
 
 @require_permission_for_read(
@@ -92,22 +254,16 @@ def find(pattern: str = "**/*", path: Optional[str] = None, max_depth: Optional[
         # Depth-limited: walk tree and filter by pattern
         all_files = [p for p in depth_limited_walk(search_dir, max_depth) if p.is_file()]
         matches = [f for f in all_files if _matches_glob_pattern(f, search_dir, pattern)]
+    elif _glob_selects_directories_only(pattern):
+        # A trailing slash selects directories, and find() only returns files
+        matches = []
     else:
-        # Check if pattern requires recursive search
-        if "**" in pattern:
-            # Recursive glob
-            matches = list(search_dir.glob(pattern))
-        else:
-            # Check if pattern contains path separators
-            if "/" in pattern or "\\" in pattern:
-                # Pattern includes directory structure
-                matches = list(search_dir.glob(pattern))
-            else:
-                # Simple filename pattern - search recursively
-                matches = list(search_dir.glob(f"**/{pattern}"))
-
-        # Filter to only files
-        matches = [p for p in matches if p.is_file()]
+        # Unlimited: walk only the folders the pattern can reach (hidden
+        # folders included, as Path.glob does) and apply the same matcher as
+        # the depth limited search, so both agree and results do not depend
+        # on the Python version (Path.glob changed how a trailing "**"
+        # treats files in 3.13).
+        matches = _unlimited_matches(search_dir, pattern)
 
     # Load gitignore patterns if .gitignore exists
     gitignore_patterns = _load_gitignore_patterns(REPO_ROOT)

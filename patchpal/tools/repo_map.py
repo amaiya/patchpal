@@ -147,7 +147,13 @@ def get_repo_map(
         # Skip directories, hidden files, and non-code files
         if not path.is_file():
             continue
-        if any(part.startswith(".") for part in path.parts):
+        # Only look below the repository root: a hidden folder above the root
+        # (for example ~/.config/project) must not hide the whole repository.
+        try:
+            rel_parts = path.relative_to(REPO_ROOT).parts
+        except ValueError:
+            continue
+        if any(part.startswith(".") for part in rel_parts):
             continue
 
         ext = path.suffix.lstrip(".")
