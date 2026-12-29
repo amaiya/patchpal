@@ -26,6 +26,7 @@ The documentation covers:
 - **review/** - Comprehensive code review checklist
 - **add-tests/** - Add comprehensive pytest tests with templates
 - **init-notebook/** - Make a repo resumable across sessions: creates `NOTEBOOK.md` (or `/init-notebook CLAW.md`) with the goal, status, run and decision logs, and the rules for keeping them current, and points `MEMORY.md`/`AGENTS.md`/`CLAUDE.md` to it
+- **schedule/** - Reminders and recurring or one-off unattended agent jobs on Linux with cron; agent jobs run in `patchpal-sandbox` with the network restricted, and results go to the repo's notebook; reminders and failed jobs show a desktop notification (includes `scripts/schedule.py`)
 
 ### From Anthropic's Official Skills Repository
 

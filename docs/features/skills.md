@@ -44,6 +44,7 @@ The PatchPal repository includes [example skills](https://github.com/amaiya/patc
 - **review** - Comprehensive code review checklist covering security, performance, code quality, and documentation
 - **add-tests** - Add comprehensive pytest tests (includes code block templates and test structure examples)
 - **init-notebook** - Treat a repo as an always-on assistant that continues where it left off. Creates a notebook file (`NOTEBOOK.md`, or another name such as `/init-notebook CLAW.md`) holding the goal, requirements, current status ("Resuming"), decision log and run log, plus rules telling the agent to keep it current without being asked. It then adds a pointer to the notebook in the instructions file loaded at startup (`MEMORY.md`, `AGENTS.md` or `CLAUDE.md`). A new session can then be told "continue"
+- **schedule** - Reminders ("remind me at 3pm to push the branch") and recurring or one-off unattended agent jobs ("every weekday at 9, summarize new issues") on Linux, using cron. Agent jobs run `patchpal-autopilot` inside `patchpal-sandbox` with the network restricted to the model's API (plus hosts you allow). Results go to the repo's notebook (`NOTEBOOK.md`/`CLAW.md`) or `SCHEDULED.md`. Reminders and failed jobs also show a desktop notification (a Windows pop-up on WSL, `notify-send` elsewhere; `--no-notify` turns it off). API keys for jobs go in `~/.patchpal/schedule/.env`, since cron doesn't see your shell's environment. Includes `scripts/schedule.py` (`add`, `list`, `run`, `remove`)
 
 ### From Anthropic's Official Skills Repository
 
@@ -65,6 +66,7 @@ cp -r examples/skills/commit ~/.patchpal/skills/
 cp -r examples/skills/review ~/.patchpal/skills/
 cp -r examples/skills/add-tests ~/.patchpal/skills/
 cp -r examples/skills/init-notebook ~/.patchpal/skills/
+cp -r examples/skills/schedule ~/.patchpal/skills/
 cp -r examples/skills/skill-creator ~/.patchpal/skills/
 ```
 
