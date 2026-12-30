@@ -42,6 +42,33 @@ def _usage(prompt=8000, read=7000, write=1000):
     )
 
 
+class _FakeTimer:
+    """Stand-in for threading.Timer that never starts a thread.
+
+    Tests call ``fire()`` to run the callback synchronously, so the arm -> fire
+    path is exercised without sleeping on a real timer.
+    """
+
+    def __init__(self, interval, function, args=()):
+        self.interval = interval
+        self.function = function
+        self.args = args
+        self.daemon = False
+        self.cancelled = False
+
+    def start(self):
+        pass
+
+    def cancel(self):
+        self.cancelled = True
+
+    def is_alive(self):
+        return not self.cancelled
+
+    def fire(self):
+        self.function(*self.args)
+
+
 def _make_warmer(
     mode="streaming",
     ttl=300,
@@ -235,10 +262,7 @@ def test_arm_stops_past_safety_horizon():
 
 def test_fire_sends_one_token_replay():
     """When the timer fires, it issues a max_tokens=1 completion with the snapshot."""
-    # Small TTL so it fires fast, but large enough that delay = min(ttl*0.9, ttl-10)
-    # leaves a non-zero refresh-deadline margin ((ttl-delay)/2). ttl=12 -> delay=2s,
-    # margin=5s, so the warm dispatches well inside the deadline.
-    w = _make_warmer(ttl=12, min_savings=0.0)
+    w = _make_warmer(ttl=300, min_savings=0.0)
     msgs = [{"role": "user", "content": "hi"}]
     tools = [{"type": "function", "function": {"name": "x"}}]
     w.record_request(msgs, tools, _usage(read=100000))
@@ -257,10 +281,12 @@ def test_fire_sends_one_token_replay():
             return_value=(3e-7, 3.75e-6),
         ),
         mock.patch("patchpal.agent.cache_warmer.litellm.completion", side_effect=fake_completion),
+        mock.patch.object(_cw().threading, "Timer", _FakeTimer),
     ):
         w.arm(warming_streaming=True)
-        # ttl=12 -> delay=2s; wait a bit longer for the timer to fire.
-        time.sleep(3)
+        timer = w._timer
+        assert timer.interval == 270  # ~90% of the 300s TTL
+        timer.fire()
 
     assert len(calls) == 1
     assert calls[0]["max_tokens"] == 1
@@ -270,11 +296,13 @@ def test_fire_sends_one_token_replay():
 
 def test_fire_swallows_errors():
     """A failing warm replay must never raise."""
-    w = _make_warmer(ttl=12, min_savings=0.0)
+    w = _make_warmer(ttl=300, min_savings=0.0)
     w.record_request([{"role": "user", "content": "hi"}], None, _usage(read=100000))
 
+    calls = []
+
     def boom(**kwargs):
-        w.cancel()
+        calls.append(kwargs)
         raise RuntimeError("provider exploded")
 
     with (
@@ -283,15 +311,19 @@ def test_fire_swallows_errors():
             return_value=(3e-7, 3.75e-6),
         ),
         mock.patch("patchpal.agent.cache_warmer.litellm.completion", side_effect=boom),
+        mock.patch.object(_cw().threading, "Timer", _FakeTimer),
     ):
         w.arm(warming_streaming=True)
-        time.sleep(3)  # should not raise; errors are swallowed
-    # If we got here without an exception, the best-effort contract holds.
+        timer = w._timer
+        timer.fire()  # should not raise; errors are swallowed
+    assert len(calls) == 1
+    # A failed warm does not re-arm.
+    assert w._timer is timer
 
 
 def test_superseded_timer_does_not_fire():
     """A timer invalidated by a newer cancel/arm must not issue a replay."""
-    w = _make_warmer(ttl=12, min_savings=0.0)
+    w = _make_warmer(ttl=300, min_savings=0.0)
     w.record_request([{"role": "user", "content": "hi"}], None, _usage(read=100000))
 
     calls = []
@@ -304,10 +336,12 @@ def test_superseded_timer_does_not_fire():
             "patchpal.agent.cache_warmer.litellm.completion",
             side_effect=lambda **k: calls.append(k),
         ),
+        mock.patch.object(_cw().threading, "Timer", _FakeTimer),
     ):
         w.arm(warming_streaming=True)
+        timer = w._timer
         w.cancel()  # supersede immediately
-        time.sleep(3)
+        timer.fire()  # a stale callback that still runs must bail out
     assert calls == []
 
 
