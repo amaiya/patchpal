@@ -6,6 +6,17 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
+## 1.2.4 (TBD)
+
+### new:
+- N/A
+
+### changed:
+- When `web_fetch` gets a 403 Forbidden, the error now includes the response's `server` and `cf-mitigated` headers when the site sends them, so you can tell if a Cloudflare bot check blocked the request.
+
+### fixed:
+- N/A
+
 ## 1.2.3 (2026-12-29)
 
 ### new:

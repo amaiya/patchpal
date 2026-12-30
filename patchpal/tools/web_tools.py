@@ -570,6 +570,18 @@ def web_fetch(url: str, extract_text: bool = True) -> str:
             "  (or REQUESTS_CA_BUNDLE, or PATCHPAL_VERIFY_SSL=/path/to/ca-bundle.pem)\n"
             "To disable verification entirely (not recommended): PATCHPAL_VERIFY_SSL=false"
         )
+    except requests.HTTPError as e:
+        resp = e.response
+        if resp is not None and resp.status_code == 403:
+            # Show headers that identify who refused the request (e.g., a Cloudflare challenge)
+            details = [
+                f"{name}: {resp.headers[name]}"
+                for name in ("server", "cf-mitigated")
+                if name in resp.headers
+            ]
+            if details:
+                raise ValueError(f"Failed to fetch URL: {e} ({', '.join(details)})")
+        raise ValueError(f"Failed to fetch URL: {e}")
     except requests.RequestException as e:
         raise ValueError(f"Failed to fetch URL: {e}")
     except Exception as e:

@@ -749,6 +749,34 @@ def test_web_fetch_content_too_large(monkeypatch):
         web_fetch("https://example.com")
 
 
+def test_web_fetch_403_shows_server_headers(monkeypatch):
+    """Test that a 403 error includes the server and cf-mitigated headers."""
+    from unittest.mock import Mock
+
+    import requests
+
+    from patchpal.tools import reset_operation_counter, web_fetch
+    from patchpal.tools.web_tools import get_url_tracker
+
+    response = requests.Response()
+    response.status_code = 403
+    response.reason = "Forbidden"
+    response.url = "https://example.com/blocked"
+    response.headers["Server"] = "cloudflare"
+    response.headers["cf-mitigated"] = "challenge"
+    monkeypatch.setattr("patchpal.tools.web_tools.requests.get", Mock(return_value=response))
+    monkeypatch.setenv("PATCHPAL_REQUIRE_PERMISSION", "false")
+    reset_operation_counter()
+    get_url_tracker().add_urls_from_text("https://example.com/blocked")
+
+    with pytest.raises(ValueError) as exc_info:
+        web_fetch("https://example.com/blocked")
+    message = str(exc_info.value)
+    assert "403 Client Error" in message
+    assert "server: cloudflare" in message
+    assert "cf-mitigated: challenge" in message
+
+
 def test_web_search_success(monkeypatch):
     """Test web search returns results."""
     from unittest.mock import MagicMock, Mock
