@@ -6,10 +6,11 @@ Most recent releases are shown at the top. Each release shows:
 - **Changed**: Additional parameters, changes to inputs or outputs, etc
 - **Fixed**: Bug fixes that don't change documented behaviour
 
-## 1.2.4 (TBD)
+## 1.3.0 (TBD)
 
 ### new:
-- N/A
+- Prompt cache warming for models with prompt caching (Anthropic Claude, including via AWS Bedrock). Just before the cache expires, PatchPal re-sends the last request with a 1-token output limit. That keeps the cached prompt alive, so your next turn reads it cheaply instead of paying full price to write it again. It's on by default (`PATCHPAL_CACHE_WARMING=idle`), and it only fires when the expected savings are above `PATCHPAL_CACHE_WARMING_MIN_SAVINGS` (default $0.05), so short conversations never warm. Use `PATCHPAL_CACHE_WARMING=streaming` to warm only during active turns, or `off` to turn it off. Set `PATCHPAL_DEBUG_CACHE=true` to see what it's doing.
+- `PATCHPAL_CACHE_TTL=1h` asks for Anthropic's 1-hour prompt cache instead of the default 5 minutes. This only works with the Anthropic API directly. Bedrock ignores it, and PatchPal prints a warning.
 
 ### changed:
 - When `web_fetch` gets a 403 Forbidden, the error now includes the response's `server` and `cf-mitigated` headers when the site sends them, so you can tell if a Cloudflare bot check blocked the request.
