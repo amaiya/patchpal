@@ -73,5 +73,5 @@ The agent reads this file at session start to understand your project context.
 - Release (`release.yml`): publishing a GitHub release pushes to PyPI via trusted publishing and then triggers `build-sandbox-image.yaml`. `workflow_dispatch` publishes to Test PyPI.
 - Docs deployed by `docs.yml`. `site/`, `build/`, and `dist/` are generated output; don't edit them.
 - Commit messages: imperative mood ("Fix ...", "Add ..."). `[no ci]` prefix for doc/CHANGELOG-only commits.
-- **CHANGELOG.md**: update it for user-visible changes, with the newest release at the top and `new:` / `changed:` / `fixed:` sections. Entries are written in plain user-facing language ("Fixed X doing Y").
+- **CHANGELOG.md**: update it for user-visible changes, with the newest release at the top and `new:` / `changed:` / `fixed:` sections. Entries are written in plain user-facing language ("Fixed X doing Y"). When starting a new CHANGELOG section after a release has been tagged (check `git tag`), bump `__version__` in `patchpal/__init__.py` to match.
 - When adding a tool, update `tools/definitions.py` (schema), `tools/__init__.py` (re-export), the agent tool-dispatch, and the docs (`docs/features/tools.md`). Also decide whether TinyAgent or minimal mode should include it.
